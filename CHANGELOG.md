@@ -74,7 +74,6 @@ For ubuntu-setup-script 1.22.5.
   * `h5bp/tls/ocsp_stapling.conf` is a comment-only stub, so an old include
     still loads (origins use self-signed certificates behind Cloudflare
     Full mode).
-* kTLS removed (measured 12-36 % slower on cached pages on both CPUs).
 
 ### Local fork changes (November 26, 2026, 1.7.3)
 
@@ -831,9 +830,7 @@ Pair with ubuntu-setup-script 1.21.21.
   the application, so recompressing it or routing the cache-file read through
   the AIO thread pool only adds CPU.  Static assets keep the global
   `aio threads`/Brotli path.  On CentMinMod/Nginx, `aio threads` cost 16 % of
-  cached-page throughput (167k -> 140k); on Angie the scoped change measured
-  neutral (59k vs 59k), so it is a cache-only guard rather than a global IO
-  change.
+  cached-page throughput (167k -> 140k).
 
 ### Local fork changes (November 16, 2026, 1.6.35)
 
@@ -1375,7 +1372,9 @@ Validated on the Ubuntu 26.04.1 audit host with WordPress 7.1.4, XenForo
   Level 4 halves the compressor's CPU for 10% more bytes.  `setup.sh`
   1.15.0 writes the same levels (3 on 1-2 CPU hosts) on `--optimize`.
 * Host names, LAN addresses and user names were removed from the changelog
-  and README.### Local fork changes (November 09, 2026, 1.6.20)
+  and README.
+
+### Local fork changes (November 09, 2026, 1.6.20)
 
 * **No FastCGI upstream keepalive cache.** `upstream local_php` no longer
   carries `keepalive 64`, and `h5bp/php*.conf` sets `fastcgi_keep_conn off`.
