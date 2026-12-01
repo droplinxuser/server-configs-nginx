@@ -1,2 +1,0 @@
-include naxsi_rules/naxsi_core.rules;
-include naxsi_rules/*/*.rules;

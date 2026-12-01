@@ -17,9 +17,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # SERVER_SOFTWARE from the admin.php-only version map in both FastCGI files, no
-      # trace of the previous web server, nginx.conf/pid/log layout, pinned
-      # ubuntu-setup-script ref.
+      # SERVER_SOFTWARE from the admin.php-only version map in both FastCGI files,
+      # nginx.conf/pid/log layout, pinned ubuntu-setup-script ref.
       - name: Static guards
         run: bash scripts/ci-guards.sh
 

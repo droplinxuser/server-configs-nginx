@@ -22,16 +22,8 @@ There is one branch, `main`: the nginx tree (nginx built from source,
 `/etc/nginx`, logs in `/var/www/logs/nginx`) that ubuntu-setup-script
 1.22.2+ downloads by default (`CONFIG_REPO_REF=main`).
 
-Two tags keep older setup.sh releases working:
-
-| Tag | Tree | For |
-|---|---|---|
-| `nginx` | the nginx tree as of 1.7.1 (frozen) | ubuntu-setup-script 1.22.0 and 1.22.1, whose default `CONFIG_REPO_REF` is `nginx` |
-| `angie-final` | the last Angie tree (`angie.conf`, `/etc/angie`) | hosts kept on ubuntu-setup-script 1.21.x (`CONFIG_REPO_REF=angie-final`) |
-
-A 1.21.x setup.sh that still downloads `main` refuses this tree (no
-`angie.conf`) and keeps its Angie tree.  Update the setup.sh checkout before
-`--optimize`: 1.22 migrates an Angie host to nginx.
+The `nginx` (the frozen 1.7.1 nginx tree) and `angie-final` (the last Angie
+tree) tags are kept for history only.
 
 ## Layout on a host (1.22)
 
@@ -68,9 +60,6 @@ A 1.21.x setup.sh that still downloads `main` refuses this tree (no
   running `nginx.service`.
 - TLS: the default and catch-all servers use the host's self-signed origin
   certificate in `/etc/nginx/ssl/default` (Cloudflare Full mode).
-  Open-source nginx has no built-in ACME client of Angie's kind; the 1.22
-  migration moves vhosts that used Angie's ACME to that certificate, and the
-  `http.d/letsencrypt_conf` sample is gone.
 
 ## Local fork changes
 
@@ -106,8 +95,7 @@ in ubuntu-setup-script 1.22):
 - `snippets/fastcgi-php.conf` is included (a source build does not install it).
 - The safe optional configs are enabled as real `.conf` files: FastCGI cache,
   XenForo proxy/WebSocket/cache, proxy cache, the credential limiter and
-  the referer map. Module-dependent snippets (Brotli, Naxsi, ngx_waf,
-  sysguard) remain disabled.
+  the referer map.
 - The only request limit is the credential limiter: login, registration and
   password-reset submissions, plus XenForo search (`POST /search/search`) and
   contact-form (`POST /misc/contact`) submissions, 20 a minute per address
@@ -149,7 +137,7 @@ in ubuntu-setup-script 1.22):
   certificate by default; replace it with your real certificate.
 - Moved out of this repository to `ubuntu-setup-script`:
   `basic_setup.sh`, `diff_configs.sh`, `cpufrequtils`, `dns_servers.conf`,
-  `limits.conf`, `sysctl.conf`, and `mariadb_server.cnf`.
+  `limits.conf`, and `sysctl.conf`.
 
 ## Getting Started
 
@@ -322,24 +310,9 @@ nginx -s reload
    since ubuntu-setup-script 1.22.1).  CI builds exactly that binary with the setup
    repository's `tools/nginx-build.sh` in CI mode, at the ref in
    `scripts/uss-ref`, and runs `nginx -t` on the tree and every template.
-   Until the ubuntu-setup-script v1.22.1 tag exists, `scripts/uss-ref`
-   stays at `v1.22.0`, so CI tests a binary that still has the static
-   modules; `scripts/ci-guards.sh` rejects any `gzip_static`/`brotli_static`
-   directive meanwhile.
  * Distribution nginx packages (Ubuntu 24.04's 1.24) and nginx.org's packages
    are not the target: they lack Brotli or `ssl_certificate_cache`, and they
    carry modules the lean build leaves out.
-
-
-## Contributing
-
-Anyone is welcome to [contribute](.github/CONTRIBUTING.md),
-however, if you decide to get involved, please take a moment to review
-the [guidelines](.github/CONTRIBUTING.md):
-
-* [Bug reports](.github/CONTRIBUTING.md#bugs)
-* [Feature requests](.github/CONTRIBUTING.md#features)
-* [Pull requests](.github/CONTRIBUTING.md#pull-requests)
 
 
 ## Acknowledgements

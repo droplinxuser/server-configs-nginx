@@ -29,10 +29,6 @@
 #                   sit inside this checkout.  An existing non-empty PREFIX
 #                   is only replaced in CI (CI=true) or with FORCE=1.
 #   SKIP_TEMPLATES=1  test only the base tree.
-#   REQUIRE_BROTLI=0  allow a binary without the static ngx_brotli module
-#                     (brotli.conf is then left out); CI keeps the default 1.
-#                     A dynamic ngx_brotli (--add-dynamic-module) is always
-#                     refused: the tree has no load_module line.
 #   SKIP_BRANDING=1   skip the 404 branding check.
 set -Eeuo pipefail
 
@@ -124,10 +120,8 @@ if grep -qE -- '--add-dynamic-module=[^ ]*ngx_brotli' <<<"$build_args"; then
 fi
 if grep -qE -- '--add-module=[^ ]*ngx_brotli' <<<"$build_args"; then
   cp "$PREFIX"/http.d/brotli_conf "$PREFIX"/http.d/brotli.conf
-elif [[ ${REQUIRE_BROTLI:-1} == 1 ]]; then
-  die "the binary has no static ngx_brotli (--add-module); the shipped build always has it"
 else
-  say "no ngx_brotli in this binary: http.d/brotli.conf left out (REQUIRE_BROTLI=0)"
+  die "the binary has no static ngx_brotli (--add-module); the shipped build always has it"
 fi
 
 # What tmpfiles.d/setup-nginx.conf creates on a host: the compiled-in temp
@@ -155,8 +149,7 @@ if [[ ${SKIP_TEMPLATES:-0} != 1 ]]; then
     sed -e "s/domain\\.com/${host}/g" -e "s/example\\.com/${host}/g" \
       -e "s#/etc/nginx#${PREFIX}#g" "$t" > "$PREFIX/conf.d/zz-ci-${name}.conf"
     selfsigned "/etc/letsencrypt/live/${host}" "$host"
-    mkdir -p "/var/www/${host}/public" "/var/www/cdn.${host}/public" \
-      "/var/www/cp.${host}"
+    mkdir -p "/var/www/${host}/public" "/var/www/cdn.${host}/public"
   done
   say "${n} templates as vhosts: nginx -t"
   "$NGINX_BIN" -t -c "$PREFIX"/nginx.conf
