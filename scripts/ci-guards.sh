@@ -12,7 +12,9 @@
 #     /var/www/logs/nginx, and no load_module / modules-enabled (Brotli is
 #     static), and no gzip_static / brotli_static directive: the build
 #     compiles neither static module since ubuntu-setup-script 1.22.1, so
-#     either directive would fail nginx -t on an updated host.
+#     either directive would fail nginx -t on an updated host.  No HTTP/3
+#     either (ubuntu-setup-script 1.22.47 builds without it): no `listen
+#     ... quic`, no http3* or quic_* directive and no Alt-Svc header.
 #  3. scripts/uss-ref names the ubuntu-setup-script ref CI builds nginx from:
 #     a 40-hex commit SHA or a v* tag.
 set -Eeuo pipefail
@@ -59,6 +61,9 @@ for f in "${files[@]}"; do
   fi
   if grep -nH -E '^[[:space:]]*(gzip_static|brotli_static)([[:space:]]|;)' "$f"; then
     bad "$f: gzip_static/brotli_static (neither static module is compiled in since ubuntu-setup-script 1.22.1)"
+  fi
+  if grep -nH -E '^[[:space:]]*(listen[[:space:]][^;#]*[[:space:]]quic([[:space:];]|$)|(http3|quic)_?[a-z_]*[[:space:]]|add_header[[:space:]]+Alt-Svc)' "$f"; then
+    bad "$f: HTTP/3 (QUIC) directive (the HTTP/3 module is not compiled in since ubuntu-setup-script 1.22.47)"
   fi
 done
 grep -qE '^[[:space:]]*pid[[:space:]]+/run/nginx\.pid;' nginx.conf || bad "nginx.conf: pid must be /run/nginx.pid (nginx.service PIDFile=, --pid-path)"

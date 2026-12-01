@@ -1,3 +1,34 @@
+### Local fork changes (December 2, 2026, 1.7.7)
+
+For ubuntu-setup-script 1.22.47.
+
+* **HTTP/3 (QUIC) removed.**  ubuntu-setup-script 1.22.47 builds nginx
+  without the HTTP/3 module: every origin sits behind Cloudflare, which
+  reaches origins over TCP only and serves HTTP/3 to visitors itself, so
+  the QUIC listeners only answered probes on UDP 443.
+  * `conf.d/1.https.default.conf` has no `listen ... quic` lines; unknown
+    or missing SNI is still refused on TCP 443.
+  * No template includes `h5bp/tls/http3.conf` any more.  The file stays as
+    an empty, comment-only stub, so a deployed vhost that still includes it
+    passes `nginx -t`; `setup.sh --nginx` and `--optimize` remove those
+    includes, and comment out an operator's own `listen ... quic`,
+    `http3*`/`quic_*` and `add_header Alt-Svc` lines, before the new build
+    is activated.
+  * `scripts/ci-guards.sh` fails on any QUIC listen, `http3*`/`quic_*`
+    directive or `Alt-Svc` header in the tree.
+* **A route encoded in the query string is never cached.**  XenForo's
+  default URL style routes `/index.php?%6cogin/` to the login page, but
+  `$xf_nocache_uri` only knows `?login` and `$req_encoded_path` only looked
+  at the path, so the guest login page was stored under that URL.
+  `$req_encoded_path` now also matches a `%` in the route part of the query
+  (before the first `=` or `&`); encoded parameter values (`?q=%20`) are
+  unaffected.
+* **XenForo: an encoded request stays on the uncached path.**
+  `$xf_guest_cacheable` includes `$req_encoded_path` (as Flarum's gate
+  does).  Such a request was never stored, but it went through
+  `@xf_guest_cache`, which hides `Set-Cookie`, so the page lost XenForo's
+  CSRF cookie.
+
 ### Local fork changes (December 2, 2026, 1.7.6)
 
 For ubuntu-setup-script 1.22.45.

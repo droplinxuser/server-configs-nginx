@@ -156,7 +156,7 @@ if [[ ${SKIP_TEMPLATES:-0} != 1 ]]; then
 fi
 
 if [[ ${SKIP_BRANDING:-0} != 1 ]]; then
-  # The build patches out the default Server header (HTTP/1, HTTP/2, HTTP/3)
+  # The build patches out the default Server header (HTTP/1, HTTP/2)
   # and the "<hr><center>nginx</center>" error-page tail.  server_tokens is
   # left at its default (on) here on purpose: an unpatched binary would then
   # send "Server: nginx/<version>".  Only HTTP/1.1 is probed (no TLS here).
