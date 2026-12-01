@@ -1,3 +1,17 @@
+### Local fork changes (December 2, 2026, 1.7.6)
+
+For ubuntu-setup-script 1.22.45.
+
+* **The Chevereto and Pingvin templates leave errors to the compiled-in
+  page.**  ubuntu-setup-script 1.22.45 compiles one neutral page into nginx
+  for 401, 403, 404, 500, 502, 503 and 504 (502 and 504 sent as 503, which
+  Cloudflare passes through instead of showing its own page).  The two
+  cosmetic `error_page` lines (Chevereto's `/images/` 404 image, Pingvin's
+  `500 502 503 504 =503 /5xx.html`) are commented out, the same way
+  `--nginx` and `--optimize` now comment them out in deployed vhosts.  No
+  template keeps an active `error_page`; Pingvin's `/5xx.html` location stays
+  for an operator who turns its line back on.
+
 ### Local fork changes (November 28, 2026, 1.7.5)
 
 For ubuntu-setup-script 1.22.6.
