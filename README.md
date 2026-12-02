@@ -77,9 +77,10 @@ in ubuntu-setup-script 1.22):
 - `worker_connections` is capped at 65k per worker (about 1M total on a
   16-core host) instead of 300k, cutting connection-slot memory from ~2 GB to
   ~0.5 GB; setup.sh lowers it further on small hosts.
-- `resolver` uses the systemd-resolved stub `127.0.0.53` first, with public
-  fallbacks. The old `127.0.0.1` first entry made dynamic lookups wait for a
-  timeout on Ubuntu.
+- `resolver` is only the systemd-resolved stub `127.0.0.53` (1.7.8), with the
+  records' own TTLs: nginx rotates through listed resolvers instead of failing
+  over, so the former public fallbacks bypassed systemd-resolved for most
+  lookups, and `valid=1d` kept a changed address for a day.
 - The global 16 MB/s `limit_rate` cap is disabled; use per-vhost limits.
 - There is **no FastCGI upstream keepalive cache**: every idle connection pins one
   PHP-FPM worker and the cache is per nginx worker, so a request on an nginx
@@ -101,7 +102,16 @@ in ubuntu-setup-script 1.22):
   contact-form (`POST /misc/contact`) submissions, 20 a minute per address
   after a burst of 10, answered with `429`; loopback is exempt.  Search
   result pages and every other GET are never limited.  There are no generic
-  per-IP GET/POST limits and no `limit_conn` (removed in 1.6.61).
+  per-IP GET/POST limits and no `limit_conn` (removed in 1.6.61).  The one
+  opt-in exception is `h5bp/location/xf_uss_token.conf` (USS Accelerator
+  token route, per member session), which no template includes.
+- Centrifugo (USS Accelerator realtime, `setup.sh --centrifugo`, 1.7.8):
+  `upstream xf_centrifugo` (loopback 8000) in `http.d/xf_centrifugo.conf`
+  and one exact location, `h5bp/location/xf_centrifugo.conf`
+  (`/connection/websocket`, GET only), proxied with
+  `h5bp/proxy_ws_lean.conf` (8k tunnel buffers instead of 128k: one per
+  direction per member socket).  The HTTP API is never proxied; CI guards
+  the location, the upstream and the header set.
 - Compression is dynamic only (gzip and Brotli); `gzip_static` and
   `brotli_static` were removed in 1.7.1 with the static modules.
 - The setup.sh deployer creates the `/home/*_cache` directories owned by

@@ -1,3 +1,55 @@
+### Local fork changes (December 2, 2026, 1.7.8)
+
+For ubuntu-setup-script 1.22.48.
+
+* **Centrifugo WebSocket for the USS Accelerator add-on.**
+  ubuntu-setup-script 1.22.48 adds `setup.sh --centrifugo`, a Centrifugo v6
+  server on loopback 8000 for the add-on's realtime feature.
+  * `http.d/xf_centrifugo.conf` defines `upstream xf_centrifugo` (one
+    server, `127.0.0.1:8000`, no keepalive: every request is an upgraded
+    tunnel).  It is always present, so a vhost that includes the location
+    passes `nginx -t` before Centrifugo is installed.
+  * `h5bp/location/xf_centrifugo.conf` is one exact location,
+    `/connection/websocket`, GET only, no access log.  SSE, uni-directional
+    transports, `/api`, `/health` and `/emulation` fall through to
+    XenForo's 404; the HTTP API is never reachable from outside.
+    `setup.sh --centrifugo` inserts the include into the forum's server
+    block between `# BEGIN/END setup.sh centrifugo` markers; the XenForo
+    template carries it commented out.
+  * `h5bp/proxy_ws_lean.conf` is `h5bp/proxy_ws.conf` with an 8k tunnel
+    buffer instead of 128k, and without the `proxy_buffers` and
+    `proxy_busy_buffers_size` lines (unused with buffering off).  An
+    upgraded connection keeps one such buffer in each direction for its
+    whole life, so 128k booked about 256 KB of nginx memory per member
+    socket.  The buffer only chunks the stream; it does not limit the
+    message size.  The headers are the same, so the location adds none (a
+    duplicate Host breaks the handshake).
+  * `h5bp/location/xf_uss_token.conf` limits `POST /uss-acc/realtime-token/`
+    to 6 a minute per member session after a burst of 10
+    (`uss_acc_rt_token` zone, keyed on the `xf_session` cookie, the client
+    address without one).  It is shipped but not included by any template:
+    the cookie name depends on each board's prefix.
+  * `scripts/ci-guards.sh` fails on a duplicate upstream, map/geo variable
+    or `limit_req` zone in the http context, on an upstream
+    `xf_centrifugo` other than loopback 8000, on any `/connection` location
+    other than the exact one, on a `proxy_pass` to Centrifugo from anywhere
+    else or with a URI, on anything naming loopback 8000/8001 directly, on
+    `proxy_set_header` in the Centrifugo location, on
+    `h5bp/proxy_ws_lean.conf` drifting from `h5bp/proxy_ws.conf`, and on
+    an active include of `xf_uss_token.conf`.
+    `scripts/ci-config-test.sh` switches both commented includes on in the
+    rendered XenForo template, so `nginx -t` parses them.
+* **Front-proxy guest cache: AJAX never stored or served** (`h5bp/xf_proxy_pass.conf`).
+  `$xf_xhr` joins `proxy_no_cache` and `proxy_cache_bypass`, as on the
+  FastCGI path: the cache key has no header in it, so an XHR fragment
+  (X-Requested-With) could otherwise be stored under the page URL and
+  served to guests.
+* **`resolver 127.0.0.53;` only** (`nginx.conf`).  nginx does not fail over
+  between listed resolvers, it sends each query to the next in turn, so the
+  public 1.1.1.1 and 8.8.8.8 that followed the systemd-resolved stub took
+  two of every three lookups past it (split DNS and /etc/hosts included).
+  No `valid=1d`: the records' own TTLs apply.
+
 ### Local fork changes (December 2, 2026, 1.7.7)
 
 For ubuntu-setup-script 1.22.47.

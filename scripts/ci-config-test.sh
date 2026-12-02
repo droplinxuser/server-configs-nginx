@@ -146,8 +146,13 @@ if [[ ${SKIP_TEMPLATES:-0} != 1 ]]; then
     n=$((n + 1))
     host="site-${n}.example"
     name=$(basename "$t" .conf)
+    # The opt-in Centrifugo includes (commented in sample_xf.conf) are
+    # switched on, so nginx -t parses both location files and the token
+    # zone they use.
     sed -e "s/domain\\.com/${host}/g" -e "s/example\\.com/${host}/g" \
-      -e "s#/etc/nginx#${PREFIX}#g" "$t" > "$PREFIX/conf.d/zz-ci-${name}.conf"
+      -e "s#/etc/nginx#${PREFIX}#g" \
+      -E -e 's@^([[:space:]]*)#(include h5bp/location/xf_(centrifugo|uss_token)\.conf;)@\1\2@' \
+      "$t" > "$PREFIX/conf.d/zz-ci-${name}.conf"
     selfsigned "/etc/letsencrypt/live/${host}" "$host"
     mkdir -p "/var/www/${host}/public" "/var/www/cdn.${host}/public"
   done

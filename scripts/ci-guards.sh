@@ -17,6 +17,16 @@
 #     ... quic`, no http3* or quic_* directive and no Alt-Svc header.
 #  3. scripts/uss-ref names the ubuntu-setup-script ref CI builds nginx from:
 #     a 40-hex commit SHA or a v* tag.
+#  4. Centrifugo (ubuntu-setup-script --centrifugo): every upstream, map/geo
+#     variable and limit_req zone in the http context is defined once (a
+#     duplicate fails nginx -t); upstream xf_centrifugo is loopback 8000 and
+#     only h5bp/location/xf_centrifugo.conf proxies to it, from the exact
+#     location /connection/websocket, with no URI and no proxy_set_header
+#     of its own; no other /connection location and nothing proxies to
+#     loopback 8000/8001 (Centrifugo's API is never public);
+#     h5bp/proxy_ws_lean.conf matches h5bp/proxy_ws.conf except its 8k
+#     tunnel buffer; h5bp/location/xf_uss_token.conf is not included by
+#     default.
 set -Eeuo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -84,6 +94,93 @@ else
     bad "scripts/uss-ref must hold exactly one ref on one line"
   elif ! [[ $uss_ref =~ ^[0-9a-f]{40}$ || $uss_ref =~ ^v[0-9][A-Za-z0-9._-]*$ ]]; then
     bad "scripts/uss-ref must be a 40-character commit SHA or a v* release tag (found '${uss_ref}')"
+  fi
+fi
+
+# 4. Centrifugo.
+# Names in the http context (nginx.conf and http.d): an upstream, a map or geo
+# variable or a limit_req zone defined twice fails nginx -t on every host.
+http_files=(nginx.conf)
+for f in "${files[@]}"; do
+  [[ $f == http.d/*.conf && -f $f ]] && http_files+=("$f")
+done
+dups=$(sed -e 's/#.*//' "${http_files[@]}" | {
+  sed -nE \
+    -e 's/^[[:space:]]*upstream[[:space:]]+([A-Za-z0-9_.-]+)[[:space:]]*\{.*/upstream \1/p' \
+    -e 's/^[[:space:]]*(map|geo)[[:space:]].*(\$[A-Za-z0-9_]+)[[:space:]]*\{.*/variable \2/p' \
+    -e 's/^[[:space:]]*limit_req_zone[[:space:]].*zone=([A-Za-z0-9_]+):.*/limit_req_zone \1/p'
+} | sort | uniq -d)
+[[ -z $dups ]] || bad "http context: defined more than once: $(tr '\n' ' ' <<<"$dups")"
+if [[ $(sed -e 's/#.*//' "${http_files[@]}" | grep -cE '^[[:space:]]*map[[:space:]]+\$http_upgrade[[:space:]]+\$connection_upgrade[[:space:]]*\{') != 1 ]]; then
+  bad "http context: need exactly one 'map \$http_upgrade \$connection_upgrade' (h5bp/proxy_ws*.conf use it)"
+fi
+c=http.d/xf_centrifugo.conf
+if [[ ! -f $c ]]; then
+  bad "$c is missing (h5bp/location/xf_centrifugo.conf proxies to upstream xf_centrifugo)"
+else
+  up=$(sed -e 's/#.*//' "$c" | sed -nE '/^[[:space:]]*upstream[[:space:]]+xf_centrifugo[[:space:]]*\{/,/\}/p')
+  [[ -n $up ]] || bad "$c: no 'upstream xf_centrifugo'"
+  if [[ $(grep -cE '^[[:space:]]*server[[:space:]]' <<<"$up") != 1 ]] \
+    || ! grep -qE '^[[:space:]]*server[[:space:]]+127\.0\.0\.1:8000;[[:space:]]*$' <<<"$up"; then
+    bad "$c: upstream xf_centrifugo must have the one server 127.0.0.1:8000 (Centrifugo listens on loopback only)"
+  fi
+fi
+l=h5bp/location/xf_centrifugo.conf
+if [[ ! -f $l ]]; then
+  bad "$l is missing"
+else
+  body=$(sed -e 's/#.*//' "$l")
+  grep -qE '^[[:space:]]*location[[:space:]]+=[[:space:]]+/connection/websocket[[:space:]]*\{' <<<"$body" \
+    || bad "$l: needs the exact 'location = /connection/websocket'"
+  if grep -nE '(^|[;{[:space:]])(proxy_set_header|more_set_input_headers)[[:space:]]' <<<"$body"; then
+    bad "$l: proxy_set_header in the location (h5bp/proxy_ws_lean.conf sets the headers; a duplicate Host breaks the handshake)"
+  fi
+  grep -qE '^[[:space:]]*include[[:space:]]+h5bp/proxy_ws_lean\.conf;' <<<"$body" \
+    || bad "$l: must include h5bp/proxy_ws_lean.conf"
+fi
+for f in "${files[@]}"; do
+  [[ $f == *.conf || $f == *_conf ]] || continue
+  [[ -f $f ]] || continue
+  body=$(sed -e 's/#.*//' "$f")
+  # Any location naming /connection other than the exact WebSocket one
+  # (a prefix would expose /connection/sse, uni_* and emulation).
+  if grep -nE '^[[:space:]]*location[[:space:]].*/connection' <<<"$body" \
+    | grep -vE ':[[:space:]]*location[[:space:]]+=[[:space:]]+/connection/websocket[[:space:]]*\{'; then
+    bad "$f: a /connection location other than 'location = /connection/websocket'"
+  fi
+  # Only the WebSocket location may reach Centrifugo, without a URI part
+  # (proxy_pass http://xf_centrifugo/api would publish the API).
+  if grep -qE 'proxy_pass[[:space:]]+https?://xf_centrifugo' <<<"$body"; then
+    if [[ $f != "$l" ]] || grep -nE 'proxy_pass[[:space:]]+https?://xf_centrifugo' <<<"$body" \
+      | grep -vE ':[[:space:]]*proxy_pass[[:space:]]+http://xf_centrifugo;[[:space:]]*$'; then
+      bad "$f: proxy_pass to xf_centrifugo outside $l, or with a URI"
+    fi
+  fi
+  # Nothing else names Centrifugo's loopback ports: a direct proxy_pass would
+  # bypass the exact location, and 8001 is its internal API.
+  hits=$(grep -nE '(proxy_pass[[:space:]]+https?://|^[[:space:]]*server[[:space:]]+)(127\.0\.0\.1|localhost|\[::1\]):800[01]([^0-9]|$)' <<<"$body" || true)
+  if [[ $f == "$c" ]]; then
+    hits=$(grep -vE '^[0-9]+:[[:space:]]*server[[:space:]]+127\.0\.0\.1:8000;[[:space:]]*$' <<<"$hits" || true)
+  fi
+  [[ -z $hits ]] || bad "$f: names loopback 8000/8001 (Centrifugo; only upstream xf_centrifugo in $c may): ${hits}"
+  if grep -nE '^[[:space:]]*include[[:space:]]+h5bp/location/xf_uss_token\.conf' <<<"$body"; then
+    bad "$f: includes h5bp/location/xf_uss_token.conf (opt-in: its key is the default xf_session cookie)"
+  fi
+done
+# The lean WebSocket include: proxy_ws.conf's directives, 8k tunnel buffer.
+w=h5bp/proxy_ws.conf
+wl=h5bp/proxy_ws_lean.conf
+if [[ ! -f $w || ! -f $wl ]]; then
+  bad "$w or $wl is missing"
+else
+  ws_directives() { sed -e 's/#.*//' -e 's/[[:space:]][[:space:]]*/ /g' -e 's/^ //' -e 's/ $//' "$1" \
+    | grep -vE '^$|^proxy_(buffer_size|buffers|busy_buffers_size) '; }
+  if ! diff <(ws_directives "$w") <(ws_directives "$wl"); then
+    bad "$wl: directives differ from $w (only the tunnel buffer may differ)"
+  fi
+  [[ $(grep -cE '^[[:space:]]*proxy_buffer_size[[:space:]]+8k;' "$wl") == 1 ]] || bad "$wl: needs exactly one 'proxy_buffer_size 8k;'"
+  if grep -nE '^[[:space:]]*proxy_(buffers|busy_buffers_size)[[:space:]]' "$wl"; then
+    bad "$wl: proxy_buffers/proxy_busy_buffers_size (unused with buffering off)"
   fi
 fi
 
