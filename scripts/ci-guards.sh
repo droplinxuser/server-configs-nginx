@@ -27,6 +27,12 @@
 #     h5bp/proxy_ws_lean.conf matches h5bp/proxy_ws.conf except its 8k
 #     tunnel buffer; h5bp/location/xf_uss_token.conf is not included by
 #     default.
+#  5. Guest caches (1.7.9): a fastcgi_cache_key without $request_method needs
+#     `fastcgi_param REQUEST_METHOD $guest_cache_php_method` in the same file
+#     (PHP renders a HEAD with an empty body, which would be stored for GET);
+#     a proxy_cache_key without it needs proxy_cache_convert_head left on.
+#     @xf_guest_cache gives PHP only the key cookies (HTTP_COOKIE), so a
+#     stored page never carries a visitor's xf_csrf token.
 set -Eeuo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -182,6 +188,26 @@ else
   if grep -nE '^[[:space:]]*proxy_(buffers|busy_buffers_size)[[:space:]]' "$wl"; then
     bad "$wl: proxy_buffers/proxy_busy_buffers_size (unused with buffering off)"
   fi
+fi
+
+# 5. Guest caches: HEAD shares the GET entry only when it is rendered as GET.
+for f in "${files[@]}"; do
+  [[ $f == *.conf && -f $f ]] || continue
+  body=$(sed -e 's/#.*//' "$f")
+  if grep -qE '^[[:space:]]*fastcgi_cache_key[[:space:]]' <<<"$body" \
+     && ! grep -qE '^[[:space:]]*fastcgi_cache_key[[:space:]].*\$request_method' <<<"$body" \
+     && ! grep -qE '^[[:space:]]*fastcgi_param[[:space:]]+REQUEST_METHOD[[:space:]]+\$guest_cache_php_method;' <<<"$body"; then
+    bad "$f: fastcgi_cache_key without \$request_method needs fastcgi_param REQUEST_METHOD \$guest_cache_php_method (a HEAD would store an empty body for GET)"
+  fi
+  if grep -qE '^[[:space:]]*proxy_cache_key[[:space:]]' <<<"$body" \
+     && ! grep -qE '^[[:space:]]*proxy_cache_key[[:space:]].*\$request_method' <<<"$body" \
+     && grep -qE '^[[:space:]]*proxy_cache_convert_head[[:space:]]+off' <<<"$body"; then
+    bad "$f: proxy_cache_key without \$request_method needs proxy_cache_convert_head on"
+  fi
+done
+x=h5bp/php_xf.conf
+if ! sed -n '/^location @xf_guest_cache/,/^}/p' "$x" | grep -qE '^fastcgi_param HTTP_COOKIE "\$xf_php_cookie_style\$xf_php_cookie_variation\$xf_php_cookie_language";'; then
+  bad "$x: @xf_guest_cache must give PHP only the key cookies (fastcgi_param HTTP_COOKIE ...)"
 fi
 
 if [[ $fail != 0 ]]; then exit 1; fi

@@ -97,7 +97,12 @@ in ubuntu-setup-script 1.22):
 - The safe optional configs are enabled as real `.conf` files: FastCGI cache,
   XenForo proxy/WebSocket/cache, proxy cache, the credential limiter and
   the referer map.
-- The only request limit is the credential limiter: login, registration and
+- Two request limits.  The 403/404 limiter (1.7.9,
+  `h5bp/errors/limit_req_errors.conf`, from every `h5bp/basic*.conf`):
+  each 403 or 404 nginx itself produces counts per address (IPv6 per /64,
+  loopback exempt), 30 a minute after 20 for 403 and 2 a second after 120
+  for 404, then `429`; PHP's own error pages are not counted.  The
+  credential limiter: login, registration and
   password-reset submissions, plus XenForo search (`POST /search/search`) and
   contact-form (`POST /misc/contact`) submissions, 20 a minute per address
   after a burst of 10, answered with `429`; loopback is exempt.  Search

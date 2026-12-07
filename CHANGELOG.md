@@ -1,3 +1,40 @@
+### Local fork changes (December 8, 2026, 1.7.9)
+
+For ubuntu-setup-script 1.22.50.
+
+* **XenForo guest cache: the page no longer carries one visitor's CSRF
+  token.**  `@xf_guest_cache` passed the visitor's whole Cookie header to
+  PHP, so the stored page held a token derived from the first guest's
+  `xf_csrf` cookie.  PHP now receives only the cookies the key carries
+  (`xf_style_id`, `xf_style_variation`, `xf_language_id`; maps
+  `$xf_php_cookie_*` in `http.d/fastcgi_cache.conf`).
+* **HEAD and GET share one cache entry; a HEAD never stores an empty
+  page.**  The cached FastCGI locations (`php_xf.conf`,
+  `php_xf_proxy.conf`) send `REQUEST_METHOD GET` for a HEAD
+  (`$guest_cache_php_method`), and the XenForo FastCGI and proxy keys no
+  longer carry `$request_method`.  `xf_proxy_pass.conf` documents that
+  `proxy_cache_convert_head` must stay on.  `scripts/ci-guards.sh` guard 5
+  fails a method-less key without the override and an `@xf_guest_cache`
+  without the cookie line.
+* **Archives are denied at any depth on XenForo** (`security_xf.conf`):
+  `.zip`, `.tar`, `.tgz`, `.7z`, `.rar`, `.wpress` and `.tar.gz/.bz2/.xz/
+  .zst`.
+* **403 and 404 answers are rate-limited per address.**
+  `h5bp/errors/limit_req_errors.conf` (included from every
+  `h5bp/basic*.conf`) sends each 403 and 404 nginx itself produces
+  through `@limit_req_403` / `@limit_req_404`, zones `limit_req_403`
+  (30r/m, burst 20) and `limit_req_404` (2r/s, burst 120) in
+  `http.d/limit_req.conf`, keyed like the credential zone (IPv6 per /64,
+  loopback exempt); past the limit the answer is 429.  PHP's own error
+  pages are not affected (`fastcgi_intercept_errors off`).  The named
+  locations answer with `deny all` and `try_files ... =404`, not `return`:
+  `error_page = @name` re-enters at the rewrite phase, so a `return` would
+  answer before `limit_req` ran.
+* `conf.d/templates/example.com.conf` comments out the `custom_errors`
+  include: its `error_page 403/404` lines came first and would have
+  bypassed the limiter.
+
+
 ### Local fork changes (December 2, 2026, 1.7.8)
 
 For ubuntu-setup-script 1.22.48.
