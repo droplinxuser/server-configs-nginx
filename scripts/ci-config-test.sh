@@ -158,6 +158,27 @@ if [[ ${SKIP_TEMPLATES:-0} != 1 ]]; then
   done
   say "${n} templates as vhosts: nginx -t"
   "$NGINX_BIN" -t -c "$PREFIX"/nginx.conf
+
+  # The optional Anubis gate (h5bp/anubis), the way setup.sh anubis=on
+  # enables it: every available file copied into enabled/ and a crawler
+  # geo list (documentation ranges).  It needs auth_request, which the
+  # ubuntu-setup-script build has from nginx recipe 9 on.
+  if grep -q -- '--with-http_auth_request_module' <<<"$build_args"; then
+    install -d "$PREFIX"/h5bp/anubis/enabled
+    cp "$PREFIX"/h5bp/anubis/available/*.conf "$PREFIX"/h5bp/anubis/enabled/
+    printf '%s 1;\n' 192.0.2.0/24 2001:db8::/32 > "$PREFIX"/h5bp/anubis/seo-bots.geo
+    say "Anubis enabled: nginx -t"
+    # A hash nginx cannot size within its *_hash_max_size only warns at
+    # every start and reload; fail on it (the gate's maps once did).
+    out=$("$NGINX_BIN" -t -c "$PREFIX"/nginx.conf 2>&1) || { printf '%s\n' "$out"; exit 1; }
+    printf '%s\n' "$out"
+    if grep -q 'could not build optimal' <<<"$out"; then
+      echo "FAIL: nginx -t warns about a hash size with the gate enabled" >&2; exit 1
+    fi
+    rm -rf "$PREFIX"/h5bp/anubis/enabled "$PREFIX"/h5bp/anubis/seo-bots.geo
+  else
+    say "Anubis: skipped (this nginx has no auth_request; ubuntu-setup-script recipe 9 adds it)"
+  fi
 fi
 
 if [[ ${SKIP_BRANDING:-0} != 1 ]]; then

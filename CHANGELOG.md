@@ -1,3 +1,70 @@
+### Local fork changes (December 8, 2026, 1.7.10)
+
+For ubuntu-setup-script 1.22.51.
+
+* **Optional Anubis challenge for uncached XenForo PHP pages
+  (`h5bp/anubis/`).**  Off unless setup.sh copies `available/` into
+  `enabled/` (`--nginx anubis=on`, `--optimize anubis=on`); `nginx.conf`
+  includes `enabled/http*.conf`, `h5bp/php_xf.conf` includes
+  `enabled/xf_server*.conf` (before its `error_page 418`) and
+  `enabled/xf_page_limit*.conf` in both PHP locations.  Empty, the tree
+  serves exactly as 1.7.9.
+  * Every uncached PHP request counts against `anubis_page` (4 a minute:
+    one plus a burst of 3, keyed like the credential zone: IPv6 per /64,
+    loopback exempt).  The 5th answers the internal status 449 and the
+    gate serves Anubis's challenge in place of the page (429, no-store).
+  * Guest-cache hits never count: `@xf_guest_cache_lookup` looks the page
+    up with a cache-only upstream (`anubis_cache_only`, its one server
+    marked `down`), so a hit is served there and a miss moves on to the
+    counted `@xf_guest_cache_limited` (`fastcgi_cache_min_uses 3` in the
+    later locations: the lookup already counted one use).
+  * The pass cookie `uss_pass-auth` (signed by Anubis, bound to the
+    address, an IPv6 client's /64, 7 days) is tested in the rewrite phase, before any counter:
+    its requests go to the gate, where `auth_request` has Anubis verify
+    it.  nginx runs `limit_req` once per request, so the gate's own
+    credential limit still counts a pass holder's login POSTs.
+  * Exempt: static files, WebSockets, `/job.php`, `/.within.website/`,
+    loopback and the crawler ranges in `h5bp/anubis/seo-bots.geo` (written
+    daily by setup.sh from the engines' published lists).  A missing
+    `.php` file is answered 404 before the counter, so it meets only the
+    404 limiter, as with the gate off.
+  * Anubis unreachable or failing: the check answers 500 and the page is
+    served (fail open, 2 s proxy timeouts).
+  * Anubis's "valid" verdict is kept 5 minutes per cookie value and
+    address (`proxy_cache anubis_pass`, `/home/anubis_cache`, 4 MB zone,
+    about 8,000 verdicts per MB); a refusal is never stored and a request
+    without the cookie never looks the cache up.  Measured on the Xeon
+    E-2236 test host: the check answers 28k/s from Anubis and 111k/s from
+    the cache, and a pass holder's uncached pages no longer trail the
+    gate-off rate (3 % fewer at PHP saturation without it).
+* **The gate's chain needs `recursive_error_pages on` where it starts.**
+  nginx latches `r->error_page` after an `error_page` taken from a location
+  where it is off, and every later location then ignores its own list; the
+  counted PHP locations (`xf_page_limit.conf`) set it, and the 403/404
+  limiter's named locations (`h5bp/errors/limit_req_errors.conf`) now set
+  an `error_page` list of their own (status 599) so their answer stays
+  final instead of re-entering the location.  Without the gate both behave
+  as before.
+* **The `auth_request` check asks with GET and no body.**  The subrequest
+  inherits the page's method and `Content-Length`; Anubis waited for a POST
+  body that never came, the check timed out and the gate failed open for
+  every POST.  `location = /.within.website/x/cmd/anubis/api/check` sets
+  `proxy_method GET`, `proxy_pass_request_body off` and an empty
+  `Content-Length`.
+* **`variables_hash_max_size 4096`** (was 2048, an upper bound: nginx still
+  sizes the hash to the smallest that fits).  The gate's maps took a
+  XenForo host past 2048 and nginx warned at every start and reload.
+* `uss_pass-` joins the page-neutral cookie prefixes of
+  `$guest_cookie_unlisted` (`http.d/fastcgi_cache.conf`): a pass holder
+  still gets cached guest pages.
+* CI: `scripts/ci-guards.sh` guard 6 keeps the three cache locations of the
+  gate identical to `@xf_guest_cache`, the http-level directives in
+  `available/http.conf`, nothing under `enabled/` or a crawler list in the
+  tree, the check location's GET/no-body lines and `recursive_error_pages
+  on` in the counted locations.  `scripts/ci-config-test.sh` runs `nginx
+  -t` with the gate enabled (when the binary has `auth_request`) and fails
+  on a hash-size warning.
+
 ### Local fork changes (December 8, 2026, 1.7.9)
 
 For ubuntu-setup-script 1.22.50.

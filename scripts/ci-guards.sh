@@ -33,6 +33,14 @@
 #     a proxy_cache_key without it needs proxy_cache_convert_head left on.
 #     @xf_guest_cache gives PHP only the key cookies (HTTP_COOKIE), so a
 #     stored page never carries a visitor's xf_csrf token.
+#  6. Anubis (h5bp/anubis, 1.7.10): the three guest-cache locations in
+#     available/xf_server.conf repeat @xf_guest_cache from h5bp/php_xf.conf
+#     directive for directive, except fastcgi_pass, the lock, background
+#     update, stale and min_uses lines they change on purpose; the http
+#     file is the only one with upstreams, maps or zones; nothing under
+#     h5bp/anubis/ (enabled/ is setup.sh's) or a seo-bots geo is shipped;
+#     every auth_request URI has an exact location that asks with GET and
+#     no body; the counted PHP locations set recursive_error_pages on.
 set -Eeuo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -210,5 +218,47 @@ if ! sed -n '/^location @xf_guest_cache/,/^}/p' "$x" | grep -qE '^fastcgi_param 
   bad "$x: @xf_guest_cache must give PHP only the key cookies (fastcgi_param HTTP_COOKIE ...)"
 fi
 
+
+# 6. Anubis: the gate's cache locations track @xf_guest_cache.
+ax=h5bp/anubis/available/xf_server.conf
+if [[ ! -f $ax ]]; then
+  bad "$ax is missing"
+else
+  xf_cache_dirs() { sed -e 's/#.*//' -e 's/[[:space:]][[:space:]]*/ /g' -e 's/^ //' -e 's/ $//' \
+    | grep -vE '^$|^fastcgi_pass |^fastcgi_cache_(lock|background_update|use_stale|min_uses) '; }
+  want=$(sed -n '/^location @xf_guest_cache {/,/^}/p' "$x" | sed '1d;$d' | xf_cache_dirs)
+  [[ -n $want ]] || bad "$x: no location @xf_guest_cache"
+  for loc in xf_guest_cache_lookup xf_guest_cache_limited anubis_gate_xf_cache; do
+    got=$(sed -n "/^location @${loc} {/,/^}/p" "$ax" | sed '1d;$d' | xf_cache_dirs \
+      | grep -vE '^(if |fastcgi_next_upstream |error_log |recursive_error_pages |error_page |limit_req |limit_req_status |auth_request )')
+    [[ -n $got ]] || { bad "$ax: no location @${loc}"; continue; }
+    diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2 \
+      || bad "$ax: @${loc} differs from @xf_guest_cache in $x (copy the change over)"
+  done
+fi
+for f in h5bp/anubis/*.conf h5bp/anubis/available/*.conf; do
+  [[ $f == h5bp/anubis/available/http.conf ]] && continue
+  if sed -e 's/#.*//' "$f" | grep -nE '^[[:space:]]*(upstream|map|geo|limit_req_zone|proxy_cache_path)[[:space:]]'; then
+    bad "$f: http-level directive outside h5bp/anubis/available/http.conf"
+  fi
+done
+# Every auth_request URI has an exact location that asks with GET and drops
+# the body: the subrequest keeps the page's method and Content-Length, so
+# Anubis waited for a POST body that never came, the check timed out and
+# the gate failed open for every POST.
+for u in $(sed -e 's/#.*//' h5bp/anubis/available/*.conf | awk '$1 == "auth_request" { sub(/;$/, "", $2); print $2 }' | sort -u); do
+  blk=$(awk -v l="location = $u {" '$0 == l { p = 1 } p { print } p && /^}/ { exit }' h5bp/anubis/locations.conf)
+  for d in 'proxy_method GET;' 'proxy_pass_request_body off;' 'proxy_set_header Content-Length "";'; do
+    grep -qF -- "$d" <<<"$blk" || bad "h5bp/anubis/locations.conf: location = $u needs '$d' (auth_request subrequest)"
+  done
+done
+# The counted PHP locations raise the chain's first internal status (418,
+# 449): with recursive_error_pages off there, nginx ignores every later
+# location's error_page and the chain stops at the first hop.
+grep -qx 'recursive_error_pages on;' h5bp/anubis/available/xf_page_limit.conf \
+  || bad "h5bp/anubis/available/xf_page_limit.conf: recursive_error_pages on is required"
+if compgen -G 'h5bp/anubis/enabled/*' >/dev/null || compgen -G 'h5bp/anubis/seo-bots*' >/dev/null; then
+  bad "h5bp/anubis/enabled/ and seo-bots*.geo belong to setup.sh, not the tree"
+fi
 if [[ $fail != 0 ]]; then exit 1; fi
 echo "guards OK"
