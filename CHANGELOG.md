@@ -1,3 +1,33 @@
+### Local fork changes (December 8, 2026, 1.7.14)
+
+For ubuntu-setup-script 1.22.56.
+
+* **The Anubis gate covers WordPress, Chevereto and generic PHP sites**
+  (operator request).  Before, only XenForo's PHP locations counted; now
+  every uncached PHP request of `h5bp/php_wp.conf`, `h5bp/php_chev.conf`,
+  `h5bp/php_chev_cache.conf` and `h5bp/php.conf` (Polr, Shlink, SFS,
+  Lychee, a basic PHP site) counts 4 a minute per address too.  Flarum is
+  not gated.
+  * Each PHP location includes a counter
+    (`h5bp/anubis/enabled/{wp,chev,chev_plain,php}_page_limit*.conf`,
+    empty while the gate is off).  It raises one internal status per
+    application (441-447); `h5bp/anubis/available/server.conf` maps them
+    at the server level to the gates.  That file is included by
+    `h5bp/basic.conf` and `h5bp/basic_headers.conf`, so `php.conf` and
+    `php_chev.conf` stay nestable (nginx allows no named location inside
+    a location).  XenForo keeps its own gate (`xf_server.conf`; the
+    `basic_xf*.conf` files do not include `server.conf`).
+  * WordPress and Chevereto guests the cache may answer take a cache-only
+    lookup first, as on XenForo: a HIT is never counted, a MISS is.  The
+    Chevereto copies repeat `@chev_guest_cache` and the WordPress lookup
+    repeats `h5bp/php_wp_handler.conf`; CI fails when they drift apart.
+  * `wp-cron.php` is never counted or sent to the gate (its loopback-only
+    `allow`/`deny` would not run in a named location).
+  * The generic handler moved to `h5bp/php_handler.conf` and the plain
+    Chevereto handler to `h5bp/php_chev_plain_handler.conf` (unchanged
+    directives), so the gates can include them.
+  * `http.conf`: `$wp_anubis_cacheable` from `$skip_cache`.
+
 ### Local fork changes (December 8, 2026, 1.7.13)
 
 For ubuntu-setup-script 1.22.55.

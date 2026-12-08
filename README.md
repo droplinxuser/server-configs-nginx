@@ -110,11 +110,14 @@ in ubuntu-setup-script 1.22):
   per-IP GET/POST limits and no `limit_conn` (removed in 1.6.61).  The one
   opt-in exception is `h5bp/location/xf_uss_token.conf` (USS Accelerator
   token route, per member session), which no template includes.
-- Optional Anubis challenge for uncached XenForo PHP pages (1.7.10,
-  `setup.sh --nginx anubis=on` / `--optimize anubis=on`; off by default).
+- Optional Anubis challenge for uncached PHP pages of XenForo (1.7.10),
+  WordPress, Chevereto and generic PHP sites (1.7.14; Flarum is not gated),
+  `setup.sh --nginx anubis=on` / `--optimize anubis=on`; off by default.
   `h5bp/anubis/available/` holds the gate; setup.sh copies it into
-  `h5bp/anubis/enabled/`, which `nginx.conf` and `h5bp/php_xf.conf`
-  include (empty: the tree serves exactly as without it).  Every uncached
+  `h5bp/anubis/enabled/`, which `nginx.conf`, `h5bp/php_xf.conf` (XenForo
+  gate, `xf_*.conf`), `h5bp/basic.conf` and `h5bp/basic_headers.conf`
+  (`server.conf`: the other gates) and the PHP files (`*_page_limit.conf`
+  counters) include (empty: the tree serves exactly as without it).  Every uncached
   PHP request counts 4 a minute per address (`anubis_page`, IPv6 per /64);
   the 5th gets Anubis's proof-of-work page in its place (`429`), and
   solving it sets the signed `uss_pass-auth` cookie (7 days, bound to the
@@ -125,8 +128,9 @@ in ubuntu-setup-script 1.22):
   the search engines' published crawler ranges (`h5bp/anubis/seo-bots.geo`,
   written daily by setup.sh) never count.  Anubis unreachable: pages are
   served without the check.  Needs nginx with `auth_request` (setup.sh
-  recipe 9).  CI keeps the three cache locations of the gate identical to
-  `@xf_guest_cache` and runs `nginx -t` with the gate enabled.
+  recipe 9).  CI keeps the gate's cache locations identical to
+  `@xf_guest_cache`, `@chev_guest_cache` and `h5bp/php_wp_handler.conf`, and
+  runs `nginx -t` with the gate enabled.
 - Centrifugo (USS Accelerator realtime, `setup.sh --centrifugo`, 1.7.8):
   `upstream xf_centrifugo` (loopback 8000) in `http.d/xf_centrifugo.conf`
   and one exact location, `h5bp/location/xf_centrifugo.conf`

@@ -260,6 +260,47 @@ else
       || bad "$ax: @${loc} differs from @xf_guest_cache in $x (copy the change over)"
   done
 fi
+# 6b. Anubis (1.7.14): the shared gate's cache locations track their sources.
+as=h5bp/anubis/available/server.conf
+if [[ ! -f $as ]]; then
+  bad "$as is missing"
+else
+  gate_extra='^(if |fastcgi_next_upstream |error_log |recursive_error_pages |error_page |limit_req |limit_req_status |auth_request )'
+  c=h5bp/php_chev_cache.conf
+  want=$(sed -n '/^location @chev_guest_cache {/,/^}/p' "$c" | sed '1d;$d' | xf_cache_dirs)
+  [[ -n $want ]] || bad "$c: no location @chev_guest_cache"
+  for loc in chev_guest_cache_lookup chev_guest_cache_limited anubis_gate_chev_cache anubis_open_chev_cache; do
+    got=$(sed -n "/^location @${loc} {/,/^}/p" "$as" | sed '1d;$d' | xf_cache_dirs | grep -vE "$gate_extra")
+    [[ -n $got ]] || { bad "$as: no location @${loc}"; continue; }
+    diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2 \
+      || bad "$as: @${loc} differs from @chev_guest_cache in $c (copy the change over)"
+  done
+  want=$(xf_cache_dirs < h5bp/php_wp_handler.conf)
+  got=$(sed -n '/^location @wp_guest_cache_lookup {/,/^}/p' "$as" | sed '1d;$d' | xf_cache_dirs | grep -vE "$gate_extra")
+  diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2 \
+    || bad "$as: @wp_guest_cache_lookup differs from h5bp/php_wp_handler.conf (copy the change over)"
+  # Every status a counter raises is mapped at the server level, and every
+  # counter is included where it belongs (and never in wp-cron.php).
+  for pl in h5bp/anubis/available/*_page_limit.conf; do
+    grep -qx 'recursive_error_pages on;' "$pl" || bad "$pl: recursive_error_pages on is required"
+    [[ $pl == */xf_page_limit.conf ]] && continue
+    for st in $(sed -e 's/#.*//' "$pl" | grep -oE 'return 4[0-9][0-9];|limit_req_status 4[0-9][0-9];' | grep -oE '4[0-9][0-9]' | grep -v '^404$' | sort -u); do
+      grep -qE "^error_page $st = @" "$as" || bad "$as: no server-level error_page for $st ($pl)"
+    done
+  done
+  grep -q 'include h5bp/anubis/enabled/php_page_limit\*.conf;' h5bp/php.conf || bad "h5bp/php.conf: the Anubis counter include is missing"
+  grep -q 'include h5bp/anubis/enabled/chev_plain_page_limit\*.conf;' h5bp/php_chev.conf || bad "h5bp/php_chev.conf: the Anubis counter include is missing"
+  [[ $(grep -c 'include h5bp/anubis/enabled/chev_page_limit\*.conf;' h5bp/php_chev_cache.conf) -eq 2 ]] || bad "h5bp/php_chev_cache.conf: both PHP locations need the Anubis counter"
+  [[ $(grep -c 'include h5bp/anubis/enabled/wp_page_limit\*.conf;' h5bp/php_wp.conf) -eq 2 ]] || bad "h5bp/php_wp.conf: /index.php and the PHP regex location need the Anubis counter"
+  sed -n '/^location = \/wp-cron\.php {/,/^}/p' h5bp/php_wp.conf | grep -q page_limit \
+    && bad "h5bp/php_wp.conf: wp-cron.php must never reach the gate (its allow/deny would be skipped)"
+  for b in h5bp/basic.conf h5bp/basic_headers.conf; do
+    grep -qx 'include h5bp/anubis/enabled/server\*.conf;' "$b" || bad "$b: include h5bp/anubis/enabled/server*.conf is missing"
+  done
+  for b in h5bp/basic_xf.conf h5bp/basic_xf_headers.conf; do
+    grep -q 'anubis/enabled/server' "$b" && bad "$b: XenForo has its own gate (xf_server.conf); server.conf would repeat its locations"
+  done
+fi
 for f in h5bp/anubis/*.conf h5bp/anubis/available/*.conf; do
   [[ $f == h5bp/anubis/available/http.conf ]] && continue
   if sed -e 's/#.*//' "$f" | grep -nE '^[[:space:]]*(upstream|map|geo|limit_req_zone|proxy_cache_path)[[:space:]]'; then
