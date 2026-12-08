@@ -33,7 +33,7 @@
 #     a proxy_cache_key without it needs proxy_cache_convert_head left on.
 #     @xf_guest_cache gives PHP only the key cookies (HTTP_COOKIE), so a
 #     stored page never carries a visitor's xf_csrf token.
-#  6. Anubis (h5bp/anubis, 1.7.10): the three guest-cache locations in
+#  6. Anubis (h5bp/anubis, 1.7.10): the four guest-cache locations in
 #     available/xf_server.conf repeat @xf_guest_cache from h5bp/php_xf.conf
 #     directive for directive, except fastcgi_pass, the lock, background
 #     update, stale and min_uses lines they change on purpose; the http
@@ -217,6 +217,25 @@ x=h5bp/php_xf.conf
 if ! sed -n '/^location @xf_guest_cache/,/^}/p' "$x" | grep -qE '^fastcgi_param HTTP_COOKIE "\$xf_php_cookie_style\$xf_php_cookie_variation\$xf_php_cookie_language";'; then
   bad "$x: @xf_guest_cache must give PHP only the key cookies (fastcgi_param HTTP_COOKIE ...)"
 fi
+# The shared endpoints (/proxy.php, /css.php...) are guest-cached too (1.7.11).
+grep -qx 'fastcgi_param HTTP_COOKIE $xf_proxy_php_cookie;' h5bp/php_xf_proxy.conf \
+  || bad "h5bp/php_xf_proxy.conf: a stored guest response must get only the key cookies (\$xf_proxy_php_cookie)"
+# Another letter case of .php is denied ahead of every PHP location (1.7.11).
+for f in h5bp/location/security_backup_files.conf h5bp/location/security_wp.conf \
+         h5bp/location/security_chev.conf h5bp/location/security_flarum.conf; do
+  grep -q '^[[:space:]]*include h5bp/location/security_php_case.conf;' "$f" \
+    || bad "$f: include h5bp/location/security_php_case.conf (.PHP was sent as source)"
+done
+grep -qF '(?-i:\.(?!php$)[Pp][Hh][Pp]$)' h5bp/location/security_xf.conf \
+  || bad "h5bp/location/security_xf.conf: the deny regex must refuse .PHP/.Php"
+# SVG served as a file carries the sandbox policy (1.7.11).
+for f in h5bp/location/xf_static_assets.conf conf.d/templates/sample_chev.conf; do
+  grep -q 'include h5bp/security/svg-sandbox.conf;' "$f" \
+    || bad "$f: include h5bp/security/svg-sandbox.conf (SVG scripts ran on the site's origin)"
+done
+# The Centrifugo token route is limited per address, not only per cookie (1.7.11).
+grep -q 'limit_req zone=uss_acc_rt_addr ' h5bp/location/xf_uss_token.conf \
+  || bad "h5bp/location/xf_uss_token.conf: limit_req zone=uss_acc_rt_addr (the session cookie is the client's choice)"
 
 
 # 6. Anubis: the gate's cache locations track @xf_guest_cache.
@@ -228,7 +247,7 @@ else
     | grep -vE '^$|^fastcgi_pass |^fastcgi_cache_(lock|background_update|use_stale|min_uses) '; }
   want=$(sed -n '/^location @xf_guest_cache {/,/^}/p' "$x" | sed '1d;$d' | xf_cache_dirs)
   [[ -n $want ]] || bad "$x: no location @xf_guest_cache"
-  for loc in xf_guest_cache_lookup xf_guest_cache_limited anubis_gate_xf_cache; do
+  for loc in xf_guest_cache_lookup xf_guest_cache_limited anubis_gate_xf_cache anubis_open_xf_cache; do
     got=$(sed -n "/^location @${loc} {/,/^}/p" "$ax" | sed '1d;$d' | xf_cache_dirs \
       | grep -vE '^(if |fastcgi_next_upstream |error_log |recursive_error_pages |error_page |limit_req |limit_req_status |auth_request )')
     [[ -n $got ]] || { bad "$ax: no location @${loc}"; continue; }
@@ -248,7 +267,7 @@ done
 # the gate failed open for every POST.
 for u in $(sed -e 's/#.*//' h5bp/anubis/available/*.conf | awk '$1 == "auth_request" { sub(/;$/, "", $2); print $2 }' | sort -u); do
   blk=$(awk -v l="location = $u {" '$0 == l { p = 1 } p { print } p && /^}/ { exit }' h5bp/anubis/locations.conf)
-  for d in 'proxy_method GET;' 'proxy_pass_request_body off;' 'proxy_set_header Content-Length "";'; do
+  for d in 'internal;' 'proxy_method GET;' 'proxy_pass_request_body off;' 'proxy_set_header Content-Length "";'; do
     grep -qF -- "$d" <<<"$blk" || bad "h5bp/anubis/locations.conf: location = $u needs '$d' (auth_request subrequest)"
   done
 done
@@ -257,6 +276,15 @@ done
 # location's error_page and the chain stops at the first hop.
 grep -qx 'recursive_error_pages on;' h5bp/anubis/available/xf_page_limit.conf \
   || bad "h5bp/anubis/available/xf_page_limit.conf: recursive_error_pages on is required"
+# Fail open (1.7.11): every auth_request 500 goes to a location limited by
+# anubis_open.  A pass cookie skips the 4-a-minute counter, so an unlimited
+# fail-open location served PHP to any junk cookie while Anubis was slow.
+for l in $(sed -e 's/#.*//' h5bp/anubis/available/*.conf | awk '$1 == "error_page" && $2 == "500" { sub(/;$/, "", $4); sub(/^@/, "", $4); print $4 }' | sort -u); do
+  sed -n "/^location @${l} {/,/^}/p" h5bp/anubis/available/*.conf | grep -q 'limit_req zone=anubis_open ' \
+    || bad "h5bp/anubis: fail-open location @${l} needs limit_req zone=anubis_open"
+done
+grep -q 'limit_req zone=anubis_api ' h5bp/anubis/locations.conf \
+  || bad "h5bp/anubis/locations.conf: the public /.within.website/ endpoints need limit_req zone=anubis_api"
 if compgen -G 'h5bp/anubis/enabled/*' >/dev/null || compgen -G 'h5bp/anubis/seo-bots*' >/dev/null; then
   bad "h5bp/anubis/enabled/ and seo-bots*.geo belong to setup.sh, not the tree"
 fi

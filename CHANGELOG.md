@@ -1,3 +1,48 @@
+### Local fork changes (December 8, 2026, 1.7.11)
+
+For ubuntu-setup-script 1.22.52.
+
+* **The Anubis gate fails open with a limit.**  A request with any
+  `uss_pass-auth` value skips the page counter and goes to the check, and
+  when Anubis was down or slower than 2 s the page was served without any
+  limit (`@anubis_open_xf`), so a junk cookie made the gate a no-op.  The
+  fail-open locations (`@anubis_open_xf` and the new
+  `@anubis_open_xf_cache`, which the cache path's 500 now reaches) count
+  against `anubis_open`: 2 a second after a burst of 30 per address, then
+  429.  `/.within.website/` (challenge pages, pass-challenge, static
+  assets) counts against `anubis_api` (5 a second after 20), and the check
+  location is `internal`: it answers only the `auth_request` subrequest,
+  404 from outside.  CI guards: every gate's `error_page 500` target holds
+  the `anubis_open` limit; `locations.conf` holds the `anubis_api` limit.
+* **`/proxy.php`, `/css.php`, `/sitemap.php` and `/webmanifest.php` get the
+  page cache's cookie rules** (`h5bp/php_xf_proxy.conf`).  PHP received
+  the full Cookie header while the answer could be stored for every guest,
+  so a guest's `xf_csrf` could reach a shared entry.  A guest whose answer
+  may be stored now sends PHP only the key cookies
+  (`$xf_proxy_php_cookie`, `http.d/fastcgi_cache.conf`); an unlisted
+  cookie bypasses the cache as for pages, and a response that sets a
+  session is never stored.  CI guard.
+* **PHP file names in another letter case are denied**
+  (`h5bp/location/security_php_case.conf`, folded into the XenForo deny
+  regex).  `/x.PHP` or `/Config.Php` missed the lower-case PHP locations
+  and was sent as source text.
+* **SVG files get a sandbox Content-Security-Policy**
+  (`http.d/svg_sandbox.conf`, `h5bp/security/svg-sandbox.conf`) in the
+  XenForo `data/`, `js/` and `styles/` locations and Chevereto's
+  `images/`.  An SVG with `<script>` opened directly ran on the site's
+  origin; as an image it never runs scripts, so embedding pages see no
+  change.  A hash map on the response type, no regex on the path.
+* **The Centrifugo token route is limited per address too**
+  (`uss_acc_rt_addr`, 60 a minute after 60).  Its key was the
+  `xf_session` cookie, which a client can invent anew on every request.
+
+Measured on the Xeon E-2236 test host (loopback wrk, clock pinned at 3.6
+GHz): the cached and uncached tiers are within noise of 1.7.10 (see
+ubuntu-setup-script `tests/stress-site/RESULTS.md`).  An ablation of every
+map, regex location and `try_files` step on the cached path found none
+costing more than the run-to-run spread, and a guest-cache HIT is served
+as fast as a static file of the same size.
+
 ### Local fork changes (December 8, 2026, 1.7.10)
 
 For ubuntu-setup-script 1.22.51.
