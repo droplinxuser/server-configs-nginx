@@ -1,3 +1,24 @@
+### Local fork changes (December 8, 2026, 1.7.13)
+
+For ubuntu-setup-script 1.22.55.
+
+* **403 and 404 answers are limited at the credential rate** (operator
+  request).  `limit_req_403` and `limit_req_404` (`http.d/limit_req.conf`,
+  `h5bp/errors/limit_req_errors.conf`) now allow 20 a minute per address
+  after a burst of 10, like `limit_req_login`; each keeps its own bucket,
+  so a scanner's misses never spend a visitor's login attempts.  Before:
+  403 at 30 a minute after 20, 404 at 2 a second after 120.  A page that
+  references more than about 10 missing images or avatars now gets 429
+  for the rest; PHP's own 404 pages are still not counted.
+* **The USS Accelerator token route is limited at the same rate** (operator
+  request).  `uss_acc_rt_token` (per session, was 6 a minute) and
+  `uss_acc_rt_addr` (per address, was 60 a minute after 60) are now 20 a
+  minute after a burst of 10 each (`http.d/xf_centrifugo.conf`,
+  `h5bp/location/xf_uss_token.conf`).  No template includes the route
+  limit, so only a board that added the include by hand changes; members
+  sharing one office or CGNAT address now share 20 token requests a
+  minute, and the add-on backs off on 429.
+
 ### Local fork changes (December 8, 2026, 1.7.12)
 
 For ubuntu-setup-script 1.22.53.
