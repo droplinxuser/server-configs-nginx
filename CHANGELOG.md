@@ -1,3 +1,25 @@
+### Local fork changes (December 8, 2026, 1.7.12)
+
+For ubuntu-setup-script 1.22.53.
+
+* **Client-address headers are nginx's verdict, never the sender's.**  A
+  request that reached the origin (or a proxy in front of it) directly
+  carried whatever `CF-Connecting-IP` its sender wrote, and PHP plugins or
+  an origin's `real_ip_header` that trust it believed it.  PHP and every
+  proxied backend now get `$php_cf_connecting_ip`
+  (`http.d/https_map.conf`): a trusted forwarder's header passes, anyone
+  else is `$remote_addr`.  `True-Client-IP`, `Client-IP` and
+  `X-Cluster-Client-IP` have no consumer here and are blanked
+  (`snippets/fastcgi-php-common.conf` and the seven proxy snippets).  CI
+  guard: the FastCGI snippet and every file that sets `X-Real-IP` set all
+  four.
+* **Pingvin: `location = /5xx.html`** (`conf.d/templates/sample_pingvin.conf`).
+  The prefix location on a file alias also matched `/5xx.html.bak` and
+  other names that start the same way.
+* **`/proxy.php` and the other cached PHP helpers never store a 403**
+  (`fastcgi_cache_valid 403 0s` in `h5bp/php_xf_proxy.conf`), as on the
+  page path: a permission or flood answer is for one visitor.
+
 ### Local fork changes (December 8, 2026, 1.7.11)
 
 For ubuntu-setup-script 1.22.52.

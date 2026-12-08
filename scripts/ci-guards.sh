@@ -41,6 +41,11 @@
 #     h5bp/anubis/ (enabled/ is setup.sh's) or a seo-bots geo is shipped;
 #     every auth_request URI has an exact location that asks with GET and
 #     no body; the counted PHP locations set recursive_error_pages on.
+#  7. Client-address headers (1.7.12): PHP gets CF-Connecting-IP from
+#     $php_cf_connecting_ip (a trusted forwarder's header, else
+#     $remote_addr) and empty True-Client-IP, Client-IP and
+#     X-Cluster-Client-IP; every proxy header set (a file with
+#     proxy_set_header X-Real-IP) overrides the same four.
 set -Eeuo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -288,5 +293,27 @@ grep -q 'limit_req zone=anubis_api ' h5bp/anubis/locations.conf \
 if compgen -G 'h5bp/anubis/enabled/*' >/dev/null || compgen -G 'h5bp/anubis/seo-bots*' >/dev/null; then
   bad "h5bp/anubis/enabled/ and seo-bots*.geo belong to setup.sh, not the tree"
 fi
+
+# 7. Client-address headers (1.7.12).
+norm() { sed -e 's/#.*//' -e 's/[[:space:]][[:space:]]*/ /g' -e 's/^ //' -e 's/ $//' "$1"; }
+fc=$(norm snippets/fastcgi-php-common.conf)
+for d in 'fastcgi_param HTTP_CF_CONNECTING_IP $php_cf_connecting_ip;' 'fastcgi_param HTTP_TRUE_CLIENT_IP "";' \
+         'fastcgi_param HTTP_CLIENT_IP "";' 'fastcgi_param HTTP_X_CLUSTER_CLIENT_IP "";'; do
+  grep -qxF -- "$d" <<<"$fc" || bad "snippets/fastcgi-php-common.conf: missing '$d'"
+done
+# shellcheck disable=SC2016  # nginx variables, not shell expansions
+grep -qF 'map "$trusted_forwarder:$http_cf_connecting_ip" $php_cf_connecting_ip {' http.d/https_map.conf \
+  || bad 'http.d/https_map.conf: map $php_cf_connecting_ip is missing'
+# A file that sets proxy_set_header X-Real-IP is a full proxy header set.
+for f in "${files[@]}"; do
+  [[ $f == *.conf && -f $f ]] || continue
+  body=$(norm "$f")
+  grep -q '^proxy_set_header X-Real-IP ' <<<"$body" || continue
+  for d in 'proxy_set_header CF-Connecting-IP $php_cf_connecting_ip;' 'proxy_set_header True-Client-IP "";' \
+           'proxy_set_header Client-IP "";' 'proxy_set_header X-Cluster-Client-IP "";'; do
+    grep -qxF -- "$d" <<<"$body" || bad "$f: sets X-Real-IP but not '$d' (client-address headers)"
+  done
+done
+
 if [[ $fail != 0 ]]; then exit 1; fi
 echo "guards OK"
