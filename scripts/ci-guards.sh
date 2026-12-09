@@ -246,6 +246,23 @@ for f in h5bp/location/xf_static_assets.conf conf.d/templates/sample_chev.conf; 
   grep -q 'include h5bp/security/svg-sandbox.conf;' "$f" \
     || bad "$f: include h5bp/security/svg-sandbox.conf (SVG scripts ran on the site's origin)"
 done
+# Every server-level header set carries the SVG sandbox (1.7.16): an SVG a
+# location without its own add_header serves gets the policy too.
+for f in h5bp/basic.conf h5bp/basic_headers.conf h5bp/basic_flarum.conf h5bp/basic_flarum_headers.conf \
+         h5bp/basic_xf.conf h5bp/basic_xf_headers.conf; do
+  grep -q '^[[:space:]]*include h5bp/security/svg-sandbox.conf;' "$f" \
+    || bad "$f: include h5bp/security/svg-sandbox.conf (an uploaded SVG ran script on the site's origin)"
+done
+# WordPress: only the front controller reads the guest cache (1.7.16).
+perl -0ne 'exit(/location ~ \[\^\/\]\\\.php\$ \{[^}]*?fastcgi_cache off;/s ? 0 : 1)' h5bp/php_wp.conf \
+  || bad "h5bp/php_wp.conf: the regex PHP location must set fastcgi_cache off (wp-login.php/wp-cron.php were served from the cache)"
+grep -qF '"0:/index.php" 1;' h5bp/anubis/available/http.conf \
+  || bad 'h5bp/anubis/available/http.conf: $wp_anubis_cacheable must key on $uri (only /index.php takes the cache lookup)'
+# Flarum: a login response with the remember cookie is never stored (1.7.16).
+grep -q '^map \$upstream_http_set_cookie \$flarum_upstream_login {' http.d/fastcgi_cache_flarum.conf \
+  || bad 'http.d/fastcgi_cache_flarum.conf: map $flarum_upstream_login is missing'
+grep -q 'fastcgi_no_cache .*\$flarum_upstream_login;' h5bp/php_flarum.conf \
+  || bad 'h5bp/php_flarum.conf: fastcgi_no_cache must include $flarum_upstream_login'
 # The Centrifugo token route is limited per address, not only per cookie (1.7.11).
 grep -q 'limit_req zone=uss_acc_rt_addr ' h5bp/location/xf_uss_token.conf \
   || bad "h5bp/location/xf_uss_token.conf: limit_req zone=uss_acc_rt_addr (the session cookie is the client's choice)"

@@ -1,3 +1,32 @@
+### Local fork changes (December 10, 2026, 1.7.16)
+
+For ubuntu-setup-script 1.22.58.
+
+* **WordPress: only `index.php` reads the guest cache.**  The server-level
+  `fastcgi_cache` of `h5bp/php_wp.conf` also applied in the regex PHP
+  location, so a guest response of `wp-login.php`, `wp-cron.php` or a
+  plugin's PHP endpoint could be stored and replayed.  That location sets
+  `fastcgi_cache off`; `$wp_anubis_cacheable`
+  (`h5bp/anubis/available/http.conf`) keys on `$uri`, so only
+  `/index.php` takes the cache lookup ahead of the Anubis counter.
+* **Every server-level header set carries the SVG sandbox.**  The six
+  `h5bp/basic*.conf` files include `h5bp/security/svg-sandbox.conf`
+  (`$svg_sandbox_csp` is empty for every other type), so an SVG served by
+  a location without its own `add_header` (WordPress and Flarum uploads,
+  generic PHP sites) answers `Content-Security-Policy: default-src 'none';
+  style-src 'unsafe-inline'; img-src data:; sandbox` instead of running
+  script on the site's origin.
+* **Flarum: a response that sets the remember-me cookie is never
+  stored.**  `http.d/fastcgi_cache_flarum.conf` adds
+  `$flarum_upstream_login` (from `$upstream_http_set_cookie`), and
+  `h5bp/php_flarum.conf` adds it to `fastcgi_no_cache`, so a page rendered
+  on the auto-login request cannot be cached for guests.
+* CI guards (`scripts/ci-guards.sh`) check all three; each guard fails on
+  1.7.15.
+* Measured on the Xeon E-2236 test host with ubuntu-setup-script 1.22.58
+  (loopback `wrk`, 3 rounds, arm order rotated, clock pinned): no tier
+  slower beyond the spread; details in ubuntu-setup-script's CHANGELOG.
+
 ### Local fork changes (December 9, 2026, 1.7.15)
 
 For ubuntu-setup-script 1.22.57.
