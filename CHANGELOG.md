@@ -1,3 +1,30 @@
+### Local fork changes (December 9, 2026, 1.7.15)
+
+For ubuntu-setup-script 1.22.57.
+
+* **XenForo searches sent as a GET are rate-limited.**  `/search/search`
+  with a query string, `/search/member` and `/search/N/older` ran a search
+  on every request with no limit; only the POST form shared the credential
+  limiter.  `http.d/limit_req.conf` adds `limit_req_search` (20 a minute,
+  keyed on `$limit_req_login_key`: loopback exempt, IPv6 per /64), and
+  `h5bp/xf2.conf` applies it with `burst=10 nodelay` in three locations
+  nested in a new `location /search/` (same `try_files` as the root).
+  Result pages (`/search/N/`) stay unlimited.  CI guards check the zone
+  and the three locations.
+* **`src/` and `internal_data/` stay private when XenForo is installed
+  below the document root.**  Tier 2 of `h5bp/location/security_xf.conf`
+  matched them at the root only, so `/forum/src/vendor/composer/installed.json`
+  or `/forum/internal_data/attachments/...` were served as static files.
+  The alternation now denies `/src/(XF|addons|vendor)/` and
+  `/internal_data/` at any depth (files only); `src/` is matched by those
+  three directories so an add-on's `js/.../src/x.js` is still served.  CI
+  guards check the new alternation.
+* Measured on the Xeon E-2236 test host (loopback `wrk`, 3 rounds, arm
+  order rotated, clock pinned): no tier slower beyond the spread (cached
+  guest home -0.7 %, cached thread +3.0 %, uncached and member tiers -0.3
+  to +0.4 %, CPU per request equal); details in ubuntu-setup-script's
+  CHANGELOG (1.22.57).
+
 ### Local fork changes (December 8, 2026, 1.7.14)
 
 For ubuntu-setup-script 1.22.56.

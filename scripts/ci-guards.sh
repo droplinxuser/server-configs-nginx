@@ -233,6 +233,14 @@ for f in h5bp/location/security_backup_files.conf h5bp/location/security_wp.conf
 done
 grep -qF '(?-i:\.(?!php$)[Pp][Hh][Pp]$)' h5bp/location/security_xf.conf \
   || bad "h5bp/location/security_xf.conf: the deny regex must refuse .PHP/.Php"
+# XenForo's private trees are denied at any depth (subdirectory boards, 1.7.15).
+grep -qF '/src/(?:XF|addons|vendor)/.*\.[^/]+$|/internal_data/.*\.[^/]+$|' h5bp/location/security_xf.conf \
+  || bad "h5bp/location/security_xf.conf: src/ and internal_data/ files below the root must be denied"
+# GET searches run a query: rate-limited in their own zone (1.7.15).
+grep -q 'limit_req_zone \$limit_req_login_key zone=limit_req_search:' http.d/limit_req.conf \
+  || bad "http.d/limit_req.conf: limit_req_search zone missing"
+[[ $(grep -c 'limit_req zone=limit_req_search burst=10 nodelay;' h5bp/xf2.conf) -eq 3 ]] \
+  || bad "h5bp/xf2.conf: /search/search, /search/member and /search/N/older must use limit_req_search"
 # SVG served as a file carries the sandbox policy (1.7.11).
 for f in h5bp/location/xf_static_assets.conf conf.d/templates/sample_chev.conf; do
   grep -q 'include h5bp/security/svg-sandbox.conf;' "$f" \

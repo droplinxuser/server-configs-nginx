@@ -97,7 +97,7 @@ in ubuntu-setup-script 1.22):
 - The safe optional configs are enabled as real `.conf` files: FastCGI cache,
   XenForo proxy/WebSocket/cache, proxy cache, the credential limiter and
   the referer map.
-- Two request limits.  The 403/404 limiter (1.7.9,
+- Three request limits.  The 403/404 limiter (1.7.9,
   `h5bp/errors/limit_req_errors.conf`, from every `h5bp/basic*.conf`):
   each 403 or 404 nginx itself produces counts per address (IPv6 per /64,
   loopback exempt), 20 a minute after a burst of 10, in separate buckets for
@@ -105,8 +105,12 @@ in ubuntu-setup-script 1.22):
   credential limiter: login, registration and
   password-reset submissions, plus XenForo search (`POST /search/search`) and
   contact-form (`POST /misc/contact`) submissions, 20 a minute per address
-  after a burst of 10, answered with `429`; loopback is exempt.  Search
-  result pages and every other GET are never limited.  There are no generic
+  after a burst of 10, answered with `429`; loopback is exempt.  The
+  GET-search limiter (1.7.15, `limit_req_search` in `h5bp/xf2.conf`):
+  XenForo searches sent as a GET (`/search/search?keywords=...`,
+  `/search/member`, `/search/N/older`), same rate, key and exemptions, a
+  bucket of its own.  Search result pages (`/search/N/`) and every other GET
+  are never limited.  There are no generic
   per-IP GET/POST limits and no `limit_conn` (removed in 1.6.61).  The one
   opt-in exception is `h5bp/location/xf_uss_token.conf` (USS Accelerator
   token route, per member session), which no template includes.
