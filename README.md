@@ -37,7 +37,10 @@ Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 - `scripts/cloudflare.sh` (cron) validates both Cloudflare IP lists, writes
   `http.d/cloudflare.conf` atomically, tests it with
   `/usr/local/lib/setup-nginx/sbin/nginx -t` and reloads only if the test
-  passes. A failed download keeps the previous file.
+  passes. A failed download keeps the previous file. It also writes
+  `http.d/cloudflare_ranges_conf` (the ranges only) for a server block that
+  lists its own `set_real_ip_from` and so replaces the http-level list:
+  `include http.d/cloudflare_ranges_conf;` after its own lines.
 - TLS: the default and catch-all servers use the host's self-signed origin
   certificate in `/etc/nginx/ssl/default` (Cloudflare Full mode).
 - No HTTP/3: nginx is built without it and `h5bp/tls/http3.conf` is empty.

@@ -1,3 +1,19 @@
+### Local fork changes (December 10, 2026, 1.7.18)
+
+For ubuntu-setup-script 1.22.61.
+
+* **`http.d/cloudflare_ranges_conf`: the Cloudflare ranges on their own.**
+  nginx's `set_real_ip_from` list does not merge across levels, so a server
+  block that trusts its own front proxy (`set_real_ip_from <proxy>;`) drops
+  the http-level Cloudflare list.  When Cloudflare also reaches that origin
+  directly, its visitors arrive as a Cloudflare address: one limit_req
+  bucket and one challenge-gate client for everyone behind an edge.
+  `scripts/cloudflare.sh` now writes the same ranges, without
+  `real_ip_header`, to `http.d/cloudflare_ranges_conf` (no `.conf` suffix,
+  so the `http.d/*.conf` glob does not load it twice) for such a block to
+  `include`.  Both files are backed up, installed together and restored
+  together when `nginx -t` fails; a first run that fails leaves neither.
+
 ### Local fork changes (December 10, 2026, 1.7.17)
 
 For ubuntu-setup-script 1.22.60.
