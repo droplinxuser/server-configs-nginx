@@ -46,6 +46,15 @@
 #     $remote_addr) and empty True-Client-IP, Client-IP and
 #     X-Cluster-Client-IP; every proxy header set (a file with
 #     proxy_set_header X-Real-IP) overrides the same four.
+#  8. 1.7.17: no bracketed IPv6 key in a map on $realip_remote_addr (nginx
+#     writes "::1"); the XenForo front-proxy cache refreshes in the
+#     background, stores on the second use, keys on $cache_request_uri and
+#     never stores a tracking URL, and lists every request-side no_cache
+#     variable of @xf_guest_cache; Chevereto guest-caches /index.php only
+#     (also through the Anubis lookup); session tickets sit in their own
+#     include; the merged map regexes stay one entry each; and every exact
+#     Content-Type entry of a response-header map equals what its regex
+#     list gives.
 set -Eeuo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -380,6 +389,145 @@ for f in "${files[@]}"; do
     grep -qxF -- "$d" <<<"$body" || bad "$f: sets X-Real-IP but not '$d' (client-address headers)"
   done
 done
+
+# 8. 1.7.17.
+# nginx writes an IPv6 peer without brackets: a "[::1]" key never matched,
+# so a local terminator on ::1 got HTTPS off and untrusted headers.
+for f in "${files[@]}"; do
+  [[ $f == *.conf && -f $f ]] || continue
+  hits=$(awk '/^[ \t]*map[ \t]+"?\$realip_remote_addr([":]|[ \t])/ { m = 1; next }
+    m && /^[ \t]*\}/ { m = 0; next }
+    m { l = $0; sub(/#.*/, "", l); if (l ~ /^[ \t]*include[ \t]/) next; if (index(l, "[")) print FNR ": " l }' "$f")
+  [[ -z $hits ]] || bad "$f: bracketed key in a map on \$realip_remote_addr (nginx writes ::1, not [::1]): ${hits}"
+done
+# shellcheck disable=SC2016  # nginx variables, not shell expansions
+grep -qF '"::1:https"' http.d/https_map.conf && grep -qF '"::1"' http.d/https_map.conf \
+  || bad 'http.d/https_map.conf: the IPv6 loopback entries ("::1:https", "::1") are missing'
+
+# The XenForo front-proxy cache matches the origin's guest cache.
+xp=h5bp/xf_proxy_pass.conf
+xpb=$(norm "$xp")
+for d in 'proxy_cache_background_update on;' 'proxy_cache_min_uses 2;'; do
+  grep -qxF -- "$d" <<<"$xpb" || bad "$xp: missing '$d' (as in h5bp/php_xf.conf)"
+done
+# shellcheck disable=SC2016  # nginx variables, not shell expansions
+grep -qF 'proxy_cache_key "$scheme|$host|$cache_request_uri|' <<<"$xpb" \
+  || bad "$xp: proxy_cache_key must use \$cache_request_uri (tracking parameters stored one entry per click)"
+xp_nc=$(sed -n 's/^proxy_no_cache //p' <<<"$xpb" | tr -d ';')
+xf_nc=$(sed -n '/^location @xf_guest_cache {/,/^}/p' h5bp/php_xf.conf | sed -e 's/#.*//' \
+  | sed -nE 's/^[[:space:]]*fastcgi_no_cache[[:space:]]+//p' | tr -d ';')
+[[ -n $xp_nc && -n $xf_nc ]] || bad "$xp or h5bp/php_xf.conf: no *_no_cache line"
+# $xf_upstream_session is FastCGI-only: the proxy cache honours Set-Cookie.
+for v in $xf_nc; do
+  [[ $v == "\$xf_upstream_session" ]] && continue
+  [[ " $xp_nc " == *" $v "* ]] || bad "$xp: proxy_no_cache lacks $v (h5bp/php_xf.conf @xf_guest_cache has it)"
+done
+
+# Chevereto: only the front controller is guest-cached (same rule as
+# XenForo 1.22.41 and WordPress 1.7.16).
+c=h5bp/php_chev_cache.conf
+rx_loc=$(awk '$0 == "location ~ [^/]\\.php$ {" { f = 1 } f { print } f && /^}/ { exit }' "$c")
+if [[ -z $rx_loc ]]; then
+  bad "$c: no 'location ~ [^/]\\.php\$' block"
+elif grep -qE 'return 41[0-9]|chev_guest_cacheable' <<<"$rx_loc"; then
+  bad "$c: the regex PHP location must not hand guests to @chev_guest_cache (a script's side effects ran once for every guest)"
+fi
+[[ $(grep -c 'if ($chev_guest_cacheable) { return 418; }' "$c") == 1 ]] \
+  || bad "$c: exactly one guest-cache hand-off (in location = /index.php)"
+pl=h5bp/anubis/available/chev_page_limit.conf
+if grep -q 'chev_guest_cacheable' "$pl" || ! grep -qxF 'if ($chev_anubis_cacheable) { return 445; }' "$pl"; then
+  bad "$pl: the cache lookup must test \$chev_anubis_cacheable (front controller only)"
+fi
+# shellcheck disable=SC2016  # nginx variables, not shell expansions
+if ! grep -qF 'map "$chev_guest_cacheable:$uri" $chev_anubis_cacheable {' h5bp/anubis/available/http.conf \
+   || ! grep -qF '"1:/index.php" 1;' h5bp/anubis/available/http.conf; then
+  bad 'h5bp/anubis/available/http.conf: map $chev_anubis_cacheable must key on $uri (only /index.php takes the lookup)'
+fi
+
+# Session tickets: one swappable include, never set in ssl_engine.conf.
+st=h5bp/tls/session_tickets.conf
+if [[ ! -f $st ]]; then
+  bad "$st is missing (h5bp/tls/ssl_engine.conf includes it)"
+else
+  [[ $(sed -e 's/#.*//' "$st" | grep -cE '^[[:space:]]*ssl_session_tickets[[:space:]]+(on|off);') == 1 ]] \
+    || bad "$st: needs exactly one 'ssl_session_tickets on|off;'"
+  if sed -e 's/#.*//' "$st" | grep -nE 'ssl_session_ticket_key|ssl_early_data'; then
+    bad "$st: no static ticket key (it disables rotation) and no 0-RTT"
+  fi
+fi
+grep -qx 'include h5bp/tls/session_tickets.conf;' h5bp/tls/ssl_engine.conf \
+  || bad "h5bp/tls/ssl_engine.conf: include h5bp/tls/session_tickets.conf is missing"
+if sed -e 's/#.*//' h5bp/tls/ssl_engine.conf | grep -nE '^[[:space:]]*ssl_session_tickets[[:space:]]'; then
+  bad "h5bp/tls/ssl_engine.conf: ssl_session_tickets belongs in $st (one file an A/B can swap)"
+fi
+
+# Merged map regexes (1.7.17): one PCRE call per lookup.  A map tries its
+# regexes one by one, so a second entry with the same value brings back a
+# call per request that matches none (the common case).
+map_regexes() { # file, $variable -> that map's regex entries
+  awk -v v="$2" '$1 == "map" && $(NF - 1) == v && $NF == "{" { f = 1; next }
+    f && /^[ \t]*\}/ { exit } f && /^[ \t]*"?~/ { print }' "$1"
+}
+# shellcheck disable=SC2016  # nginx variables, not shell expansions
+for mv in 'http.d/fastcgi_cache.conf $req_encoded_path' 'http.d/fastcgi_cache.conf $xf_guest_cookie' \
+          'http.d/fastcgi_cache_chev.conf $chev_guest_cookie' 'http.d/fastcgi_cache_flarum.conf $flarum_guest_cookie' \
+          'http.d/wordpress_cache_map.conf $wp_cache_bypass_cookie'; do
+  n=$(map_regexes "${mv% *}" "${mv#* }" | grep -c . || true)
+  [[ $n == 1 ]] || bad "${mv% *}: map ${mv#* } needs exactly one regex entry (found ${n}; join the alternatives)"
+done
+
+# Exact Content-Type entries in the response-header maps (1.7.17): exact
+# strings are a hash lookup tried before any regex, so each one must hold
+# the value the regex list gives for it, or the fast path changes a header.
+# Exact keys are case-insensitive, so every regex must be "~*" for that to
+# hold; nginx runs no regex on an empty value, so the "" entry is its own.
+# A map without regexes ($svg_sandbox_csp) is an exact list by design.
+ct_maps=()
+for f in "${files[@]}"; do
+  [[ $f == *.conf && -f $f ]] || continue
+  grep -qE '^[[:space:]]*map[[:space:]]+\$sent_http_content_type[[:space:]]' "$f" && ct_maps+=("$f")
+done
+if (( ${#ct_maps[@]} )); then
+  awk '
+    function unq(s) { if (s ~ /^".*"$/) s = substr(s, 2, length(s) - 2); return s }
+    function flush(   i, j, got) {
+      if (nr == 0) return
+      for (i = 1; i <= ne; i++) {
+        got = dflt
+        for (j = 1; j <= nr; j++) if (tolower(ek[i]) ~ rp[j]) { got = rv[j]; break }
+        if (got != ev[i]) { printf "%s: map %s: \"%s\" gives \"%s\", its regex list \"%s\"\n", FILENAME, var, ek[i], ev[i], got; bad = 1 }
+      }
+    }
+    /^[ \t]*map[ \t]+\$sent_http_content_type[ \t]+\$[A-Za-z0-9_]+[ \t]*\{/ { inmap = 1; var = $3; ne = 0; nr = 0; dflt = ""; next }
+    inmap && /^[ \t]*\}/ { flush(); inmap = 0; next }
+    inmap {
+      line = $0; sub(/^[ \t]+/, "", line)
+      if (line ~ /^#/ || line == "") next
+      sub(/;[ \t]*(#.*)?$/, "", line)
+      if (line ~ /^"/) { key = substr(line, 2); p = index(key, "\""); val = substr(key, p + 1); key = substr(key, 1, p - 1) }
+      else { key = line; sub(/[ \t].*$/, "", key); val = substr(line, length(key) + 1) }
+      sub(/^[ \t]+/, "", val); sub(/[ \t]+$/, "", val); val = unq(val)
+      if (key == "default") { dflt = val; next }
+      if (key ~ /^~/) {
+        if (key !~ /^~\*/ || key ~ /\(\?|\\[A-Za-z0-9]/) { printf "%s: map %s: %s is not a plain ~* pattern (the exact entries rely on one)\n", FILENAME, var, key; bad = 1; next }
+        pat = tolower(substr(key, 3)); gsub(/\\\//, "/", pat)
+        nr++; rp[nr] = pat; rv[nr] = val; next
+      }
+      if (key == "") next
+      ne++; ek[ne] = key; ev[ne] = val
+    }
+    END { exit bad }
+  ' "${ct_maps[@]}" >&2 || bad "response-header maps: an exact Content-Type entry differs from its regex list (see above)"
+fi
+for mv in cache_control x_frame_options content_security_policy permissions_policy referrer_policy coop_policy corp_policy cors; do
+  sed -n "/^[[:space:]]*map \$sent_http_content_type \$${mv} {/,/^[[:space:]]*}/p" nginx.conf | grep -qF '"text/html; charset=utf-8"' \
+    || bad "nginx.conf: map \$${mv} lost its exact \"text/html; charset=utf-8\" entry (every cached page ran its regexes)"
+done
+sed -n '/^map \$sent_http_content_type \$expires {/,/^}/p' h5bp/web_performance/cache_expiration.conf | grep -qF '"text/html; charset=utf-8"' \
+  || bad "h5bp/web_performance/cache_expiration.conf: map \$expires lost its exact \"text/html; charset=utf-8\" entry"
+# shellcheck disable=SC2016  # nginx variables, not shell expansions
+grep -qE '^[[:space:]]*"br, gzip"[[:space:]]+gzip;' http.d/fastcgi_cache.conf \
+  || bad 'http.d/fastcgi_cache.conf: $guest_cache_enc lost its exact "br, gzip" entry (Cloudflare)'
 
 if [[ $fail != 0 ]]; then exit 1; fi
 echo "guards OK"

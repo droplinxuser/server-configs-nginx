@@ -1,3 +1,78 @@
+### Local fork changes (December 10, 2026, 1.7.17)
+
+For ubuntu-setup-script 1.22.60.
+
+* **A local TLS terminator on IPv6 loopback is trusted.**  nginx writes
+  `$realip_remote_addr` as `::1`, never `[::1]`, so the bracketed keys in
+  `http.d/https_map.conf` never matched: a terminator or tunnel connecting
+  over `::1` got `$app_https` empty (PHP saw HTTP: redirect loops, http://
+  links, cookies without Secure) and `$trusted_forwarder` 0 (its
+  X-Forwarded-For, X-Real-IP and CF-Connecting-IP replaced by `::1`).  The
+  keys are now `"::1:https"` and `"::1"`, and the comments say IPv6 peers in
+  `custom.d` are written without brackets.
+* **The XenForo front-proxy cache matches the origin's guest cache.**
+  `h5bp/xf_proxy_pass.conf` adds `proxy_cache_background_update on` (one
+  request refreshes an expired page while the others get the stale copy,
+  instead of a full origin round trip at every 5-minute boundary),
+  `proxy_cache_min_uses 2` (a one-shot URL cannot evict the hot set), keys
+  on `$cache_request_uri` (utm_*, fbclid, gclid ... share the clean entry;
+  a URI without them gives the same key as before, so stored entries stay
+  valid) and adds `$cache_uri_tracking` to `proxy_no_cache`.  No template
+  includes the file; it serves operator-written front-proxy vhosts.
+* **Chevereto: only `index.php` reads the guest cache.**  The regex PHP
+  location of `h5bp/php_chev_cache.conf` handed every cookie-less GET to
+  `@chev_guest_cache`, so a callback or a script dropped next to
+  `index.php` was stored for an hour and replayed (the rule XenForo got in
+  1.22.41 and WordPress in 1.7.16).  With Anubis on,
+  `chev_page_limit.conf` now tests `$chev_anubis_cacheable` (new map in
+  `h5bp/anubis/available/http.conf`, keyed on `$uri`), so only
+  `/index.php` takes the cache lookup and any other script is counted at
+  once.
+* **Session tickets on, in `h5bp/tls/session_tickets.conf`.**  AWS-LC (the
+  TLS library of the 1.22 build) resumes TLS 1.2 sessions from the shared
+  `ssl_session_cache` but no TLS 1.3 session, so with tickets off every TLS
+  1.3 reconnect paid a full handshake.  New-connection throughput with
+  tickets on: +45 % (RSA-2048) / +15 % (ECDSA P-256) on the Xeon E-2236
+  test host, +28 % (ECDSA) on the AMD EPYC 7401P host.  The old reason for
+  off ("ticket keys are never rotated") has been wrong since nginx 1.23.2,
+  which rotates them in the shared zone; no static `ssl_session_ticket_key`
+  (it would stop the rotation) and no 0-RTT, both enforced by
+  `scripts/ci-guards.sh`.  `h5bp/tls/ssl_engine.conf` includes the file, so
+  an A/B swaps one line.
+* **Fewer regular expressions per request, same results.**  nginx checks
+  a map's exact strings first (one hash lookup) and then its regexes one
+  PCRE call at a time, so an input that matches none (the common case)
+  paid for every entry:
+  * The response-header maps in `nginx.conf` (`$cache_control`,
+    `$x_frame_options`, `$content_security_policy`, `$permissions_policy`,
+    `$referrer_policy`, `$coop_policy`, `$corp_policy`, `$cors`) and
+    `$expires` (`h5bp/web_performance/cache_expiration.conf`) start with
+    exact entries for `text/html; charset=utf-8`, `text/html`, `text/css`,
+    `text/javascript`, `image/webp`, `image/png`, `image/jpeg` and
+    `font/woff2`, each holding the value the regex list gives (exact keys
+    are case-insensitive and every regex there is `~*`).  A cached
+    XenForo page ran 18 PCRE calls for its headers and now runs none.
+  * `$req_encoded_path` (every guest-cache hit) is one pattern instead of
+    two, and `$xf_guest_cookie` one instead of five; `$chev_guest_cookie`,
+    `$flarum_guest_cookie` and `$wp_cache_bypass_cookie` join their
+    percent-name test into the name test (one call instead of two for a
+    visitor with any cookie).  Each joined pattern is the alternation of
+    the old ones, all with the value 1.
+  * `$guest_cache_enc` gets exact entries for `gzip, br` and `br, gzip`
+    (Cloudflare's origin requests), which the regex already mapped to
+    gzip.
+  No cache key changed.  Whole-tree A/B against 1.7.16 (ubuntu-setup-script
+  1.22.60 audit): cached guest home +6.3 % and cached guest thread +4.5 %
+  on the AMD EPYC 7401P host, ranges apart; -0.7 to +0.6 % (noise) on the
+  Xeon E-2236 test host; uncached tiers and Anubis within noise.
+* CI guards (`scripts/ci-guards.sh`, section 8) check each change: no
+  bracketed key in a map on `$realip_remote_addr`; the front-proxy cache
+  directives, key and `proxy_no_cache` list (every request-side variable of
+  `@xf_guest_cache`); no guest-cache hand-off in Chevereto's regex PHP
+  location and the `$uri`-keyed Anubis map; the tickets include; one regex
+  entry in each joined map; and every exact Content-Type entry recomputed
+  from its map's regex list.  Each guard fails on 1.7.16.
+
 ### Local fork changes (December 10, 2026, 1.7.16)
 
 For ubuntu-setup-script 1.22.58.
