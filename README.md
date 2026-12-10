@@ -43,7 +43,7 @@ Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
   `include http.d/cloudflare_ranges_conf;` after its own lines.
 - TLS: the default and catch-all servers use the host's self-signed origin
   certificate in `/etc/nginx/ssl/default` (Cloudflare Full mode).
-- No HTTP/3: nginx is built without it and `h5bp/tls/http3.conf` is empty.
+- No HTTP/3: nginx is built without it.
 
 ## What differs from upstream h5bp
 

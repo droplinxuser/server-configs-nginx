@@ -1,3 +1,15 @@
+### Local fork changes (December 11, 2026, 1.7.19)
+
+For ubuntu-setup-script 1.22.62.
+
+* **Migration leftovers removed.**  Every live host runs ubuntu-setup-script
+  1.22.61, and none still has a vhost that includes `h5bp/tls/http3.conf`,
+  so the empty stub kept for such vhosts since 1.7.7 is gone.  The
+  `# setup.sh: static asset cache` marker in `h5bp/xf2.conf` existed only to
+  stop the old `tune_xf_static_assets` rewrite, which 1.22.62 removes.  A
+  vhost that a third-party server still carries with the http3 include is
+  cleaned by `setup.sh --nginx`/`--optimize` before `nginx -t`, as before.
+
 ### Local fork changes (December 10, 2026, 1.7.18)
 
 For ubuntu-setup-script 1.22.61.
