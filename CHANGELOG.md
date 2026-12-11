@@ -1,3 +1,22 @@
+### Local fork changes (December 11, 2026, 1.7.23)
+
+For ubuntu-setup-script 1.22.67.
+
+* **`/setup-anubis-metrics`: Anubis's Prometheus metrics in a browser.**
+  `h5bp/anubis/locations.conf` (so every site with the Anubis gate enabled)
+  adds `location = /setup-anubis-metrics`.  It proxies to Anubis's metrics
+  socket `/run/anubis/metrics.sock` (ubuntu-setup-script 1.22.67 starts it)
+  behind basic auth (`htpasswd/anubis-metrics`, written by setup.sh; the
+  password stays in a root-only file outside the tree).  GET/HEAD only
+  (`limit_except`), not access-logged, `Cache-Control: no-store` and
+  `noindex`, never cached (`proxy_cache off`; `$xf_nocache_uri` lists it, so
+  the XenForo proxy cache in front skips it; `X-Accel-Expires: 0` keeps a
+  proxy on an older tree from storing it too), never challenged (an exact
+  location, outside the PHP gate).  It shares the `limit_req_health` zone
+  of `/setup-health.php`: 60 a minute per address after a burst of 30.  The
+  credentials and cookies of the request are not passed to Anubis.  Without
+  the metrics socket (an older setup.sh) the page answers 502.
+
 ### Local fork changes (December 11, 2026, 1.7.22)
 
 For ubuntu-setup-script 1.22.66.
