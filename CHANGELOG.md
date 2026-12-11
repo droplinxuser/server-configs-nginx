@@ -1,3 +1,24 @@
+### Local fork changes (December 12, 2026, 1.7.24)
+
+For ubuntu-setup-script 1.22.68.
+
+* **`/setup-anubis-metrics` is a dashboard now, not raw counters.**  The
+  URL serves `h5bp/anubis/metrics-ui.html`, one self-contained page in the
+  style of a server monitor (light and dark): totals with per-minute
+  rates, the solve rate, Anubis's memory against its limit, charts of
+  challenges issued and solved, gate decisions, CPU, memory and goroutines
+  over the time the page is open (kept across reloads), the time-to-solve
+  histogram with median and 90th percentile, and the decisions by rule.
+  It reads the counters from `/setup-anubis-metrics/data`, the location
+  that now proxies to Anubis's socket; raw counters are no longer offered
+  as a page.  Both locations share `h5bp/anubis/metrics-common.conf` (the
+  login, GET only, the limit, not logged, `no-store`, `X-Accel-Expires 0`,
+  the security headers).  The page loads nothing from anywhere else and
+  puts every value in as text; its Content-Security-Policy allows only
+  its own inline style and script, pinned by SHA-256, and fetches to the
+  same site.  Refreshes every 10 s (5 s to 1 min, or paused) and stops
+  while the tab is hidden.
+
 ### Local fork changes (December 11, 2026, 1.7.23)
 
 For ubuntu-setup-script 1.22.67.

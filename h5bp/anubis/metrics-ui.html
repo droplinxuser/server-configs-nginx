@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Bot Check monitor</title>
+<!--
+  Anubis monitor (server-configs-nginx 1.7.24).  `location =
+  /setup-anubis-metrics` (h5bp/anubis/locations.conf) serves this file
+  behind basic auth; the script reads Anubis's counters from
+  /setup-anubis-metrics/data (same login) and draws them.  Nothing is
+  loaded from anywhere else and every value goes into the page as text.
+  The Content-Security-Policy there pins the style and script blocks below by
+  SHA-256: after editing either, update the two hashes in locations.conf
+  (tests/unit/t-anubis.sh of ubuntu-setup-script checks they match).
+-->
+<style>
+:root {
+  --bg: #ffffff; --fg: #18181b; --muted: #71717a; --card: #ffffff; --border: #e4e4e7;
+  --soft: #f4f4f5; --grid: #e4e4e7; --red: #C0392B; --red-a: rgba(192,57,43,.22);
+  --slate: #2C3E50; --slate-a: rgba(44,62,80,.20); --amber: #b45309; --ok: #4A5568;
+  --tip: #ffffff; --ring: rgba(192,57,43,.35);
+}
+:root[data-theme="dark"] {
+  --bg: #09090b; --fg: #fafafa; --muted: #a1a1aa; --card: #0c0c0f; --border: #27272a;
+  --soft: #18181b; --grid: #27272a; --red: #E05A4B; --red-a: rgba(224,90,75,.28);
+  --slate: #8FA3B8; --slate-a: rgba(143,163,184,.22); --amber: #f59e0b; --ok: #A9B4C2;
+  --tip: #18181b;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; color: var(--fg); background: var(--bg);
+  font: 14px/1.5 Inter, "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 1240px; margin: 0 auto; padding: 0 20px; }
+nav { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+.bar { display: flex; align-items: center; gap: 12px; height: 58px; }
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -.01em; margin-right: auto; }
+.logo svg { width: 24px; height: 24px; }
+.pill {
+  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--muted); background: var(--card);
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.dot.on { background: var(--red); box-shadow: 0 0 0 3px var(--red-a); }
+.dot.err { background: var(--amber); }
+select, button.icon {
+  height: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--card);
+  color: var(--fg); font: inherit; font-size: 13px; padding: 0 10px; cursor: pointer;
+}
+button.icon { width: 32px; padding: 0; display: grid; place-items: center; }
+button.icon svg { width: 16px; height: 16px; }
+select:focus-visible, button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+main { padding: 22px 0 48px; }
+.head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+.head h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.chip { font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; background: var(--card); }
+.chip b { color: var(--fg); font-weight: 600; }
+.notice { display: none; margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--amber); color: var(--fg); border-radius: 10px; font-size: 13px; background: var(--soft); }
+.notice.show { display: block; }
+.grid { display: grid; gap: 16px; }
+.stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 16px; }
+@media (max-width: 960px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .charts { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .stats { grid-template-columns: 1fr; } .bar .pill .txt { display: none; } }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; min-width: 0; }
+.card.wide { grid-column: 1 / -1; }
+.card h3 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.card .desc { margin: 2px 0 14px; font-size: 13px; color: var(--muted); }
+.stat .k { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); font-weight: 500; }
+.stat .k svg { width: 16px; height: 16px; opacity: .7; }
+.stat .v { font-size: 28px; font-weight: 700; letter-spacing: -.02em; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.stat .s { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.meter { height: 6px; background: var(--soft); border-radius: 99px; overflow: hidden; margin-top: 10px; }
+.meter > span { display: block; height: 100%; width: 0; background: var(--red); border-radius: 99px; transition: width .4s ease; }
+.meter.slate > span { background: var(--slate); }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: 200px; }
+.chart text { fill: var(--muted); font-size: 11px; font-family: inherit; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin: -6px 0 10px; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.c-red { background: var(--red); } .c-slate { background: var(--slate); }
+.empty { height: 200px; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; padding: 0 20px; }
+.tip {
+  position: absolute; pointer-events: none; display: none; min-width: 150px; z-index: 3;
+  background: var(--tip); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+  font-size: 12px; box-shadow: 0 4px 20px rgba(0,0,0,.12);
+}
+.tip .t { color: var(--muted); margin-bottom: 4px; }
+.tip .r { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
+.tip .r i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-weight: 500; color: var(--muted); padding: 0 0 10px; border-bottom: 1px solid var(--border); }
+td { padding: 11px 0; border-bottom: 1px solid var(--border); vertical-align: middle; }
+tr:last-child td { border-bottom: 0; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 16px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; word-break: break-all; }
+.badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--border); color: var(--muted); }
+.badge.hot { color: var(--red); border-color: var(--red-a); background: var(--red-a); }
+.rowbar { width: 140px; }
+@media (max-width: 640px) { .rowbar { display: none; } }
+footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: center; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<nav>
+  <div class="wrap bar">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#C0392B"/><path d="M12 5l6 2.5v4.2c0 3.6-2.5 6.5-6 7.8-3.5-1.3-6-4.2-6-7.8V7.5L12 5z" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.3 12.2l1.9 1.9 3.6-3.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Bot Check</span>
+    </div>
+    <span class="pill"><span class="dot" id="dot"></span><span class="txt" id="updated">Loading</span></span>
+    <label class="sr" for="every">Refresh interval</label>
+    <select id="every">
+      <option value="5">5 s</option>
+      <option value="10" selected>10 s</option>
+      <option value="30">30 s</option>
+      <option value="60">1 min</option>
+      <option value="0">Paused</option>
+    </select>
+    <button class="icon" id="theme" type="button" aria-label="Switch light or dark theme">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+  </div>
+</nav>
+
+<main class="wrap">
+  <div class="head">
+    <div>
+      <h1 id="title">Anubis</h1>
+      <div class="chips" id="chips"></div>
+    </div>
+  </div>
+  <div class="notice" id="notice" role="alert"></div>
+
+  <section class="grid stats" aria-label="Totals since Anubis started">
+    <div class="card stat">
+      <div class="k">Challenges issued <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/></svg></div>
+      <div class="v" id="s-issued">&ndash;</div><div class="s" id="s-issued-r">since Anubis started</div>
+    </div>
+    <div class="card stat">
+      <div class="k">Challenges solved <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></div>
+      <div class="v" id="s-solved">&ndash;</div><div class="s" id="s-solved-r">since Anubis started</div>
+    </div>
+    <div class="card stat">
+      <div class="k">Solve rate <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+      <div class="v" id="s-rate">&ndash;</div><div class="s">solved of issued</div>
+      <div class="meter"><span id="s-rate-bar"></span></div>
+    </div>
+    <div class="card stat">
+      <div class="k">Memory <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 10v4M12 10v4M16 10v4"/></svg></div>
+      <div class="v" id="s-mem">&ndash;</div><div class="s" id="s-mem-r">&nbsp;</div>
+      <div class="meter slate"><span id="s-mem-bar"></span></div>
+    </div>
+  </section>
+
+  <section class="grid charts">
+    <div class="card">
+      <h3>Challenges</h3><p class="desc">Issued and solved per minute</p>
+      <div class="legend"><span><i class="c-red"></i>Issued</span><span><i class="c-slate"></i>Solved</span></div>
+      <div class="chart" id="c-chal"></div>
+    </div>
+    <div class="card">
+      <h3>Gate decisions</h3><p class="desc">Requests Anubis ruled on, per minute</p>
+      <div class="legend"><span><i class="c-red"></i>Decisions</span></div>
+      <div class="chart" id="c-dec"></div>
+    </div>
+    <div class="card">
+      <h3>CPU usage</h3><p class="desc">Share of one CPU core used by Anubis</p>
+      <div class="legend"><span><i class="c-red"></i>CPU</span></div>
+      <div class="chart" id="c-cpu"></div>
+    </div>
+    <div class="card">
+      <h3>Memory usage</h3><p class="desc">Resident memory and Go heap in use</p>
+      <div class="legend"><span><i class="c-red"></i>Resident</span><span><i class="c-slate"></i>Heap</span></div>
+      <div class="chart" id="c-mem"></div>
+    </div>
+    <div class="card">
+      <h3>Time to solve</h3><p class="desc" id="h-desc">How long browsers took to pass the challenge</p>
+      <div class="chart" id="c-hist"></div>
+    </div>
+    <div class="card">
+      <h3>Goroutines</h3><p class="desc">Concurrent work inside Anubis</p>
+      <div class="legend"><span><i class="c-slate"></i>Goroutines</span></div>
+      <div class="chart" id="c-gor"></div>
+    </div>
+    <div class="card wide">
+      <h3>Decisions by rule</h3><p class="desc">What the gate decided, since Anubis started</p>
+      <div id="rules"><div class="empty">No decisions yet.</div></div>
+    </div>
+  </section>
+
+  <footer>
+    Charts cover the time this page has been open (kept while you reload). Totals start at zero whenever Anubis restarts.
+  </footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var DATA = location.pathname.replace(/\/+$/, "") + "/data";
+  var KEY = "anubis-monitor:" + location.host, MAXPTS = 720;
+  var nf = new Intl.NumberFormat();
+  var timer = null, prev = null, last = null, hist = [], busy = false;
+  try { var saved = JSON.parse(sessionStorage.getItem(KEY) || "null"); if (saved && saved.hist) { hist = saved.hist; prev = saved.prev; } } catch (e) { hist = []; }
+
+  // ---- theme: saved choice, else the system's
+  function applyTheme(t) { document.documentElement.setAttribute("data-theme", t); }
+  var theme = null;
+  try { theme = localStorage.getItem("anubis-monitor-theme"); } catch (e) { theme = null; }   // storage may be blocked
+  if (theme !== "dark" && theme !== "light") theme = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  applyTheme(theme);
+  $("theme").addEventListener("click", function () {
+    theme = theme === "dark" ? "light" : "dark"; applyTheme(theme);
+    try { localStorage.setItem("anubis-monitor-theme", theme); } catch (e) {}
+    if (last) render(last.s, last.rates);
+  });
+
+  // ---- Prometheus text -> [{name, labels, value}]
+  function parse(text) {
+    var out = [], lines = text.split("\n");
+    var re = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{(.*)\})?\s+(\S+)/, lre = /([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"/g;
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i], m, lm;
+      if (!l || l.charAt(0) === "#" || !(m = re.exec(l))) continue;
+      var labels = {};
+      if (m[3]) { lre.lastIndex = 0; while ((lm = lre.exec(m[3])) !== null) labels[lm[1]] = lm[2].replace(/\\"/g, '"').replace(/\\n/g, " ").replace(/\\\\/g, "\\"); }
+      var v = m[4] === "+Inf" ? Infinity : parseFloat(m[4]);
+      if (!isNaN(v)) out.push({ name: m[1], labels: labels, value: v });
+    }
+    return out;
+  }
+  function all(s, n) { return s.filter(function (x) { return x.name === n; }); }
+  function sum(s, n) { return all(s, n).reduce(function (a, x) { return a + x.value; }, 0); }
+  function one(s, n) { var x = all(s, n); return x.length ? x[0].value : null; }
+
+  // ---- formatting
+  function num(v) { return v == null || !isFinite(v) ? "–" : nf.format(Math.round(v)); }
+  function short(v) {
+    if (v == null || !isFinite(v)) return "–";
+    var a = Math.abs(v);
+    if (a >= 1e6) return (v / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+    if (a >= 1e4) return (v / 1e3).toFixed(0) + "k";
+    if (a >= 1e3) return (v / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
+    return a < 10 && a % 1 ? v.toFixed(1) : String(Math.round(v));
+  }
+  function bytes(v) {
+    if (v == null) return "–";
+    var u = ["B", "KB", "MB", "GB"], i = 0;
+    while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+    return (v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)) + " " + u[i];
+  }
+  function ms(v) {
+    if (v == null || !isFinite(v)) return "–";
+    if (v < 0.1) return "<0.1 ms";
+    if (v < 10) return v.toFixed(1) + " ms";
+    if (v < 1000) return Math.round(v) + " ms";
+    if (v < 60000) return (v / 1000).toFixed(v < 10000 ? 1 : 0) + " s";
+    return (v / 60000).toFixed(1) + " min";
+  }
+  function pct(v) { return v == null ? "–" : (v < 10 ? v.toFixed(1) : Math.round(v)) + "%"; }
+  function rate(v) { return v == null ? "–" : (v < 10 ? v.toFixed(1) : nf.format(Math.round(v))) + " / min"; }
+  function clock(t) { return new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
+  function hm(t) { return new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+  function el(tag, attrs, text) {
+    var e = document.createElement(tag);
+    if (attrs) for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  var NS = "http://www.w3.org/2000/svg";
+  function sv(tag, attrs, text) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function clear(e) { while (e.firstChild) e.removeChild(e.firstChild); }
+  function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+  // ---- area chart with hover tooltip
+  var gid = 0;
+  function area(box, series, fmt, opts) {
+    opts = opts || {};
+    clear(box);
+    var pts = hist.filter(function (p) { return series.every(function (s) { return p[s.key] != null; }); });
+    if (pts.length < 2) { box.appendChild(el("div", { "class": "empty" }, "Collecting – the chart starts after the second refresh.")); return; }
+    var W = box.clientWidth || 560, H = 200, L = opts.left || 44, R = 10, T = 10, B = 24;
+    var t0 = pts[0].t, t1 = pts[pts.length - 1].t, max = opts.max || 0;
+    pts.forEach(function (p) { series.forEach(function (s) { max = Math.max(max, p[s.key]); }); });
+    if (!max) max = 1;
+    var mag = Math.pow(10, Math.floor(Math.log10(max))), step = max / mag > 5 ? mag * 2 : max / mag > 2 ? mag : mag / 2;
+    var top = Math.ceil(max / step) * step;
+    function X(t) { return L + (W - L - R) * (t1 === t0 ? 1 : (t - t0) / (t1 - t0)); }
+    function Y(v) { return T + (H - T - B) * (1 - v / top); }
+    var svg = sv("svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none", role: "img", "aria-label": series.map(function (s) { return s.name; }).join(" and ") + " over time" });
+    var defs = sv("defs", {});
+    for (var g = 0; g <= 4; g++) {
+      var v = top * g / 4, y = Y(v);
+      svg.appendChild(sv("line", { x1: L, x2: W - R, y1: y, y2: y, stroke: css("--grid"), "stroke-dasharray": "3 4", "stroke-width": 1 }));
+      svg.appendChild(sv("text", { x: L - 8, y: y + 4, "text-anchor": "end" }, fmt(v, true)));
+    }
+    var ticks = Math.max(2, Math.min(pts.length, Math.floor((W - L - R) / (t1 - t0 < 900000 ? 120 : 80)) + 1));
+    for (var k = 0; k < ticks; k++) {
+      var tt = t0 + (t1 - t0) * k / Math.max(1, ticks - 1);
+      svg.appendChild(sv("text", { x: X(tt), y: H - 6, "text-anchor": k === 0 ? "start" : k === ticks - 1 ? "end" : "middle" }, t1 - t0 < 900000 ? clock(tt) : hm(tt)));
+    }
+    series.forEach(function (s) {
+      var col = css(s.color), id = "g" + (++gid);
+      var lg = sv("linearGradient", { id: id, x1: 0, y1: 0, x2: 0, y2: 1 });
+      lg.appendChild(sv("stop", { offset: "0%", "stop-color": col, "stop-opacity": 0.35 }));
+      lg.appendChild(sv("stop", { offset: "100%", "stop-color": col, "stop-opacity": 0.02 }));
+      defs.appendChild(lg);
+      var line = pts.map(function (p) { return X(p.t).toFixed(1) + "," + Y(p[s.key]).toFixed(1); }).join(" ");
+      svg.appendChild(sv("polygon", { points: X(t0) + "," + Y(0) + " " + line + " " + X(t1) + "," + Y(0), fill: "url(#" + id + ")" }));
+      svg.appendChild(sv("polyline", { points: line, fill: "none", stroke: col, "stroke-width": 1.8, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+    });
+    svg.insertBefore(defs, svg.firstChild);
+    var cross = sv("line", { y1: T, y2: H - B, stroke: css("--muted"), "stroke-width": 1, opacity: 0, "stroke-dasharray": "2 3" });
+    svg.appendChild(cross);
+    box.appendChild(svg);
+    var tip = el("div", { "class": "tip" });
+    box.appendChild(tip);
+    function hover(ev) {
+      var r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) * W / r.width;
+      var tAt = t0 + (t1 - t0) * Math.max(0, Math.min(1, (x - L) / (W - L - R)));
+      var best = pts[0];
+      pts.forEach(function (p) { if (Math.abs(p.t - tAt) < Math.abs(best.t - tAt)) best = p; });
+      var bx = X(best.t);
+      cross.setAttribute("x1", bx); cross.setAttribute("x2", bx); cross.setAttribute("opacity", 1);
+      clear(tip);
+      tip.appendChild(el("div", { "class": "t" }, clock(best.t)));
+      series.forEach(function (s) {
+        var row = el("div", { "class": "r" }), lab = el("span"), sw = el("i");
+        sw.style.background = css(s.color);
+        lab.appendChild(sw); lab.appendChild(document.createTextNode(s.name));
+        row.appendChild(lab); row.appendChild(el("b", null, fmt(best[s.key], false)));
+        tip.appendChild(row);
+      });
+      tip.style.display = "block";
+      var px = bx * r.width / W, tw = tip.offsetWidth;
+      tip.style.left = Math.max(0, Math.min(r.width - tw, px + 12)) + "px";
+      tip.style.top = "8px";
+    }
+    svg.addEventListener("mousemove", hover);
+    svg.addEventListener("mouseleave", function () { tip.style.display = "none"; cross.setAttribute("opacity", 0); });
+  }
+
+  // ---- histogram (static: since Anubis started)
+  function histogram(s) {
+    var box = $("c-hist"), merged = {};
+    all(s, "anubis_time_taken_bucket").forEach(function (r) { var le = r.labels.le === "+Inf" ? Infinity : parseFloat(r.labels.le); merged[le] = (merged[le] || 0) + r.value; });
+    var bk = Object.keys(merged).map(function (k) { return { le: k === "Infinity" ? Infinity : parseFloat(k), c: merged[k] }; }).sort(function (a, b) { return a.le - b.le; });
+    var count = sum(s, "anubis_time_taken_count"), total = sum(s, "anubis_time_taken_sum");
+    clear(box);
+    if (!bk.length || !count) { $("h-desc").textContent = "How long browsers took to pass the challenge"; box.appendChild(el("div", { "class": "empty" }, "No solved challenges yet.")); return; }
+    var bars = [], lo = 0;
+    bk.forEach(function (b, i) { bars.push({ lo: lo, hi: b.le, c: b.c - (i ? bk[i - 1].c : 0) }); if (isFinite(b.le)) lo = b.le; });
+    var a = 0, z = bars.length - 1;
+    while (a < z && !bars[a].c) a++;
+    while (z > a && !bars[z].c) z--;
+    bars = bars.slice(a, z + 1);
+    function q(p) {
+      var rank = p * count, lo2 = 0, lc = 0;
+      for (var i = 0; i < bk.length; i++) {
+        if (bk[i].c >= rank) { if (!isFinite(bk[i].le)) return lo2; var sp = bk[i].c - lc; return sp ? lo2 + (bk[i].le - lo2) * (rank - lc) / sp : bk[i].le; }
+        lo2 = isFinite(bk[i].le) ? bk[i].le : lo2; lc = bk[i].c;
+      }
+      return lo2;
+    }
+    $("h-desc").textContent = "Median " + ms(q(0.5)) + " · 90% within " + ms(q(0.9)) + " · average " + ms(total / count) + " · " + num(count) + " solved";
+    var W = box.clientWidth || 560, H = 200, L = 4, R = 4, T = 16, B = 24, max = 1;
+    bars.forEach(function (b) { max = Math.max(max, b.c); });
+    var bw = (W - L - R) / bars.length, col = css("--red");
+    var svg = sv("svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none", role: "img", "aria-label": "Time to solve, by range" });
+    svg.appendChild(sv("line", { x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: css("--grid") }));
+    bars.forEach(function (b, i) {
+      var h = (H - T - B) * b.c / max, x = L + i * bw + bw * 0.14, w = bw * 0.72;
+      var rc = sv("rect", { x: x, y: H - B - h, width: w, height: Math.max(b.c ? 2 : 0, h), rx: 4, fill: col, "fill-opacity": 0.8 });
+      rc.appendChild(sv("title", {}, ms(b.lo) + " – " + (isFinite(b.hi) ? ms(b.hi) : "longer") + ": " + num(b.c)));
+      svg.appendChild(rc);
+      if (b.c && bw > 26) svg.appendChild(sv("text", { x: x + w / 2, y: H - B - h - 4, "text-anchor": "middle" }, short(b.c)));
+      if (bw > 34) svg.appendChild(sv("text", { x: x + w / 2, y: H - 7, "text-anchor": "middle" }, isFinite(b.hi) ? ms(b.hi) : ">" + ms(b.lo)));
+    });
+    box.appendChild(svg);
+  }
+
+  function rules(s) {
+    var rows = all(s, "anubis_policy_results"), box = $("rules");
+    if (!rows.length) { clear(box); box.appendChild(el("div", { "class": "empty" }, "No decisions yet.")); return; }
+    var by = {};
+    rows.forEach(function (r) { var k = (r.labels.rule || "(none)") + "\u0000" + (r.labels.action || ""); by[k] = (by[k] || 0) + r.value; });
+    var list = Object.keys(by).map(function (k) { var p = k.split("\u0000"); return { rule: p[0], action: p[1], v: by[k] }; }).sort(function (a, b) { return b.v - a.v; });
+    var total = list.reduce(function (a, x) { return a + x.v; }, 0) || 1;
+    clear(box);
+    var t = el("table"), th = el("thead"), hr = el("tr");
+    ["Rule", "Decision", "", "Count", "Share"].forEach(function (h, i) { hr.appendChild(el("th", i >= 3 ? { "class": "num" } : (i === 2 ? { "class": "rowbar" } : null), h)); });
+    th.appendChild(hr); t.appendChild(th);
+    var tb = el("tbody");
+    list.slice(0, 20).forEach(function (r) {
+      var tr = el("tr"), share = r.v / total * 100;
+      tr.appendChild(el("td", { "class": "mono" }, r.rule));
+      var bd = el("td"); bd.appendChild(el("span", { "class": "badge" + (/CHALLENGE|DENY/.test(r.action) ? " hot" : "") }, r.action || "–")); tr.appendChild(bd);
+      var bc = el("td", { "class": "rowbar" }), m = el("div", { "class": "meter" }), f = el("span");
+      f.style.width = share.toFixed(1) + "%"; m.appendChild(f); bc.appendChild(m); tr.appendChild(bc);
+      tr.appendChild(el("td", { "class": "num" }, num(r.v)));
+      tr.appendChild(el("td", { "class": "num" }, pct(share)));
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb); box.appendChild(t);
+  }
+
+  function chip(label, value) { var c = el("span", { "class": "chip" }, label + " "); c.appendChild(el("b", null, value)); return c; }
+
+  function render(s, rates) {
+    var issued = sum(s, "anubis_challenges_issued"), solved = sum(s, "anubis_challenges_validated");
+    $("title").textContent = "Anubis on " + location.host;
+    var chips = $("chips"); clear(chips);
+    var gi = all(s, "go_info")[0], lim = one(s, "go_gc_gomemlimit_bytes");
+    if (gi && gi.labels.version) chips.appendChild(chip("Go", gi.labels.version.replace(/^go/, "")));
+    chips.appendChild(chip("CPUs", num(one(s, "go_sched_gomaxprocs_threads"))));
+    if (lim && lim < 1e15) chips.appendChild(chip("Memory limit", bytes(lim)));
+    chips.appendChild(chip("Open files", num(one(s, "process_open_fds"))));
+    var gcn = one(s, "go_gc_duration_seconds_count"), gcs = one(s, "go_gc_duration_seconds_sum");
+    if (gcn) chips.appendChild(chip("GC", num(gcn) + " runs, " + ms(gcs / gcn * 1000) + " avg"));
+
+    $("s-issued").textContent = num(issued);
+    $("s-solved").textContent = num(solved);
+    $("s-issued-r").textContent = rates ? rate(rates.issued) + " now" : "since Anubis started";
+    $("s-solved-r").textContent = rates ? rate(rates.solved) + " now" : "since Anubis started";
+    var sr = issued ? Math.min(100, solved / issued * 100) : null;
+    $("s-rate").textContent = pct(sr);
+    $("s-rate-bar").style.width = (sr || 0) + "%";
+    var rss = one(s, "process_resident_memory_bytes");
+    $("s-mem").textContent = bytes(rss);
+    var limOk = lim && lim < 1e15;
+    $("s-mem-r").textContent = limOk ? pct(rss / lim * 100) + " of the " + bytes(lim) + " limit" : "resident";
+    $("s-mem-bar").style.width = limOk && rss ? Math.min(100, rss / lim * 100).toFixed(1) + "%" : "0";
+
+    area($("c-chal"), [{ key: "issued", name: "Issued", color: "--red" }, { key: "solved", name: "Solved", color: "--slate" }], function (v, ax) { return ax ? short(v) : rate(v); });
+    area($("c-dec"), [{ key: "checks", name: "Decisions", color: "--red" }], function (v, ax) { return ax ? short(v) : rate(v); });
+    area($("c-cpu"), [{ key: "cpu", name: "CPU", color: "--red" }], function (v) { return pct(v); }, { max: 1 });
+    area($("c-mem"), [{ key: "rss", name: "Resident", color: "--red" }, { key: "heap", name: "Heap", color: "--slate" }], function (v) { return bytes(v); }, { left: 60 });
+    area($("c-gor"), [{ key: "gor", name: "Goroutines", color: "--slate" }], function (v) { return num(v); });
+    histogram(s);
+    rules(s);
+  }
+
+  // ---- loop
+  // Written only when the text changes, so a screen reader hears an error once.
+  function notice(msg) { var e = $("notice"); msg = msg || ""; if (e.textContent === msg) return; e.textContent = msg; e.className = msg ? "notice show" : "notice"; }
+  function save() { try { sessionStorage.setItem(KEY, JSON.stringify({ hist: hist, prev: prev })); } catch (e) {} }
+
+  function tick() {
+    if (busy) return;   // one request at a time: a late answer must not look like a restart
+    busy = true;
+    fetch(DATA, { headers: { Accept: "text/plain" }, cache: "no-store", credentials: "same-origin" })
+      .then(function (r) {
+        if (r.status === 401) { $("every").value = "0"; schedule(); throw new Error("Your login has expired or the password changed. Reload the page and sign in again."); }
+        if (r.status === 429) throw new Error("Too many refreshes from your address for a moment; the next one will catch up.");
+        if (!r.ok) throw new Error("Anubis is not answering (HTTP " + r.status + "). The site keeps serving pages unchecked while it is down.");
+        return r.text();
+      })
+      .then(function (text) {
+        var s = parse(text);
+        if (!all(s, "go_goroutines").length) throw new Error("The answer did not contain Anubis's numbers.");
+        var now = Date.now();
+        var cur = {
+          t: now, issued: sum(s, "anubis_challenges_issued"), solved: sum(s, "anubis_challenges_validated"),
+          checks: sum(s, "anubis_policy_results"), cpu: one(s, "process_cpu_seconds_total")
+        };
+        var rates = last ? last.rates : null;
+        // Any counter going down means Anubis restarted; a gap of over 5
+        // minutes (a reload the next day, a long-hidden tab) starts over too,
+        // rather than drawing one averaged line across it.
+        if (prev && (cur.issued < prev.issued || cur.solved < prev.solved || cur.checks < prev.checks ||
+            (cur.cpu != null && prev.cpu != null && cur.cpu < prev.cpu) || now - prev.t > 300000 || now < prev.t)) {
+          hist = []; prev = null; rates = null;
+        }
+        if (!prev || now - prev.t >= 3000) {   // a rate needs a few seconds between samples
+          if (prev) {
+            var dt = (now - prev.t) / 1000;
+            rates = {
+              issued: Math.max(0, (cur.issued - prev.issued) / dt * 60), solved: Math.max(0, (cur.solved - prev.solved) / dt * 60),
+              checks: Math.max(0, (cur.checks - prev.checks) / dt * 60),
+              cpu: cur.cpu != null && prev.cpu != null ? Math.max(0, (cur.cpu - prev.cpu) / dt * 100) : null
+            };
+            hist.push({
+              t: now, issued: rates.issued, solved: rates.solved, checks: rates.checks, cpu: rates.cpu,
+              rss: one(s, "process_resident_memory_bytes"), heap: one(s, "go_memstats_heap_inuse_bytes"), gor: one(s, "go_goroutines")
+            });
+            if (hist.length > MAXPTS) hist.splice(0, hist.length - MAXPTS);
+          }
+          prev = cur; save();
+        }
+        last = { s: s, rates: rates };
+        render(s, rates);
+        notice("");
+        $("dot").className = timer ? "dot on" : "dot";
+        $("updated").textContent = "Updated " + clock(now);
+      })
+      .catch(function (e) {
+        $("dot").className = "dot err";
+        notice(e && e.message ? e.message : "Could not load the numbers.");
+      })
+      .then(function () { busy = false; });
+  }
+  function schedule() {
+    if (timer) { clearInterval(timer); timer = null; }
+    var sec = parseInt($("every").value, 10);
+    if (sec > 0 && !document.hidden) timer = setInterval(tick, sec * 1000);
+    $("dot").className = timer ? "dot on" : "dot";
+    if (!timer) $("updated").textContent = sec > 0 ? "Paused in background" : "Paused";
+  }
+  $("every").addEventListener("change", function () { schedule(); if (timer) tick(); });
+  document.addEventListener("visibilitychange", function () { var was = !!timer; schedule(); if (timer && !was) tick(); });
+  var rz = null;
+  window.addEventListener("resize", function () { clearTimeout(rz); rz = setTimeout(function () { if (last) render(last.s, last.rates); }, 150); });
+  tick(); schedule();
+})();
+</script>
+</body>
+</html>

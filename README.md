@@ -136,11 +136,13 @@ or `--optimize anubis=on`)
   challenged; GET/HEAD only, not logged.  Point an uptime monitor at it with
   keyword `setup-health: OK`.
 
-**Anubis metrics** (`h5bp/anubis/locations.conf`, 1.7.23)
-- `/setup-anubis-metrics` on every site with the Anubis gate: Anubis's
-  Prometheus metrics behind basic auth (`htpasswd/anubis-metrics`, written by
-  setup.sh).  Never cached or challenged; GET/HEAD only, not logged, 60 a
-  minute per address after 30.
+**Anubis monitor** (`h5bp/anubis/locations.conf`, 1.7.23; dashboard 1.7.24)
+- `/setup-anubis-metrics` on every site with the Anubis gate: a dashboard of
+  Anubis's counters (`h5bp/anubis/metrics-ui.html`; challenges, solve rate
+  and time, gate decisions, CPU and memory) behind basic auth
+  (`htpasswd/anubis-metrics`, written by setup.sh).  It reads
+  `/setup-anubis-metrics/data`.  Never cached or challenged; GET/HEAD only,
+  not logged, 60 a minute per address after 30.
 
 **Centrifugo** (USS Accelerator realtime, `setup.sh --centrifugo`)
 - `upstream xf_centrifugo` (loopback 8000) in `http.d/xf_centrifugo.conf`
