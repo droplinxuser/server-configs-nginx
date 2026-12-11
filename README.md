@@ -67,6 +67,8 @@ Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 - Credential limiter: login, registration, password reset, XenForo
   `POST /search/search` and `POST /misc/contact`, 20 a minute after a burst
   of 10.
+- Health-endpoint limiter (`limit_req_health`, `h5bp/setup-health`):
+  `/setup-health.php`, 60 a minute after a burst of 30.
 - GET-search limiter (`limit_req_search` in `h5bp/xf2.conf`): XenForo
   searches sent as GET (`/search/search?keywords=...`, `/search/member`,
   `/search/N/older`), same rate, own bucket. Result pages (`/search/N/`)
@@ -125,6 +127,14 @@ or `--optimize anubis=on`)
 - Needs nginx with `auth_request` (setup.sh build recipe 9). CI keeps the
   gate's cache locations in step with the guest caches and runs `nginx -t`
   with the gate on.
+
+**Health endpoint** (`h5bp/setup-health`, 1.7.22)
+- `/setup-health.php` on every XenForo, WordPress, Chevereto
+  (`php_chev_cache.conf`) and Flarum site: 200 `setup-health: OK` when
+  PHP-FPM, the site's own database and Valkey (where setup.sh installed it)
+  answer; 503 `setup-health: FAIL` naming the check.  Never cached or
+  challenged; GET/HEAD only, not logged.  Point an uptime monitor at it with
+  keyword `setup-health: OK`.
 
 **Centrifugo** (USS Accelerator realtime, `setup.sh --centrifugo`)
 - `upstream xf_centrifugo` (loopback 8000) in `http.d/xf_centrifugo.conf`

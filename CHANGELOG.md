@@ -1,3 +1,31 @@
+### Local fork changes (December 11, 2026, 1.7.22)
+
+For ubuntu-setup-script 1.22.66.
+
+* **`/setup-health.php`, an uptime-monitor endpoint.**  `h5bp/php_xf.conf`,
+  `php_wp.conf`, `php_chev_cache.conf` and `php_flarum.conf` add
+  `location = /setup-health.php` (body in `h5bp/setup-health/location.conf`).
+  It is not in `php_chev.conf` or `php.conf`, which may sit inside another
+  location, so a Chevereto site on `php_chev.conf` (guest uploads) and plain
+  PHP sites have none unless it is added by hand.  It runs
+  `h5bp/setup-health/health.php` from this tree, not a file of the site:
+  200 `setup-health: OK` when PHP-FPM runs, the site's database answers
+  `SELECT 1` with the site's own credentials (XenForo `src/config.php`,
+  WordPress `wp-config.php` defines read with PHP's tokenizer, Chevereto
+  `app/env.php` or `app/settings.php`, Flarum `config.php`), and Valkey
+  answers PING where setup.sh installed it (a missing socket then counts as
+  down); 503 `setup-health: FAIL` naming the failed check, never a host or
+  error text.  A check that cannot run reports `skip` (also when a DB_*
+  constant is not a plain string).  `fastcgi_cache off`,
+  `Cache-Control: no-store`, and `$xf_nocache_uri` now lists it, so the
+  XenForo proxy cache never stores it; the Anubis gate never sees it (an
+  exact location).  GET/HEAD only, not access-logged, and limited per
+  address by a new zone, `limit_req_health` (60 a minute after a burst of
+  30, `http.d/limit_req.conf`).
+* **403/404 limiter comment:** PHP's own 404s are never counted;
+  ubuntu-setup-script 1.22.66's nginx build answers them with its neutral
+  page past the limiter's `error_page 404`.
+
 ### Local fork changes (December 11, 2026, 1.7.21)
 
 For ubuntu-setup-script 1.22.64.
