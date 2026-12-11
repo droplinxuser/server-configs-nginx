@@ -14,6 +14,8 @@
   The Content-Security-Policy there pins the style and script blocks below by
   SHA-256: after editing either, update the two hashes in locations.conf
   (tests/unit/t-anubis.sh of ubuntu-setup-script checks they match).
+  data-cfasync="false" keeps Cloudflare's Rocket Loader from rewriting the
+  script (it would not run under this CSP).
 -->
 <style>
 :root {
@@ -200,7 +202,7 @@ footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: cen
   </footer>
 </main>
 
-<script>
+<script data-cfasync="false">
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };

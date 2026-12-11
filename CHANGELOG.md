@@ -1,3 +1,14 @@
+### Local fork changes (December 12, 2026, 1.7.25)
+
+For ubuntu-setup-script 1.22.69.
+
+* **The Anubis dashboard is safe from CDN rewriting.**  Cloudflare's
+  Rocket Loader renamed the page's script type and added its own loader,
+  which the page's CSP blocks, so the page never ran.  The script is now
+  `data-cfasync="false"` (its CSP hash is unchanged) and
+  `h5bp/anubis/metrics-common.conf` sends `Cache-Control: no-store,
+  no-transform`.
+
 ### Local fork changes (December 12, 2026, 1.7.24)
 
 For ubuntu-setup-script 1.22.68.
