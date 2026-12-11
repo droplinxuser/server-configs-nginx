@@ -93,14 +93,29 @@ or `--optimize anubis=on`)
   sites (not Flarum). setup.sh copies `h5bp/anubis/available/` into
   `h5bp/anubis/enabled/`; while that is empty the tree serves as if the gate
   did not exist.
-- Each address gets 4 uncached PHP pages a minute (`anubis_page`); the 5th
-  gets the proof-of-work page (`429`). Solving it sets the signed
+- The first uncached PHP page of a visitor without a pass cookie gets the
+  proof-of-work page (`429`) at once (1.7.20; no per-minute counter).
+  Solving it sets the signed
   `uss_pass-auth` cookie (7 days, bound to the address or IPv6 /64), checked
   by `auth_request`; a valid verdict is cached 5 minutes (`anubis_pass`,
   `/home/anubis_cache`).
-- Never counted: guest-cache hits, static files, WebSockets, `/job.php`,
-  loopback and search-engine crawler ranges (`h5bp/anubis/seo-bots.geo`,
-  refreshed daily). If Anubis is down, pages are served unchecked.
+- Never challenged: guest-cache hits, static files, WebSockets, `/job.php`,
+  loopback, search-engine crawler ranges (`h5bp/anubis/seo-bots.geo`,
+  refreshed daily), credential POSTs (login, register, search, contact;
+  `limit_req_login` still applies), and each app's resources (XenForo
+  attachments, XFMG full media, RSS, oEmbed, embeds, the service worker,
+  payment callbacks; WordPress feeds, sitemaps, embeds, `wc-api`; Chevereto
+  oEmbed); robots.txt, favicon.ico and `/.well-known/` on every site.
+- An expired guest-cache entry is served as is (STALE) to a visitor without
+  a pass cookie instead of the challenge; pass holders, loopback and
+  crawlers refresh it.
+- Limited instead, without a pass cookie: AJAX (`X-Requested-With`) and
+  API routes (`/api/`, `/rest/vN/`, `/wp-json/`, `admin-ajax.php`,
+  `wc-ajax`, CORS preflights) to 30 a minute after a burst of 60 per address
+  (`anubis_aux`); form POSTs and uploads to 60 a minute after 200
+  (`anubis_post`). Over it, the challenge.
+- If Anubis is down, pages are served unchecked (2 a second after a burst
+  of 30 per address); a request over a limit gets 429.
 - Needs nginx with `auth_request` (setup.sh build recipe 9). CI keeps the
   gate's cache locations in step with the guest caches and runs `nginx -t`
   with the gate on.

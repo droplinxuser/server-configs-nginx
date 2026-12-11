@@ -1,3 +1,49 @@
+### Local fork changes (December 11, 2026, 1.7.20)
+
+For ubuntu-setup-script 1.22.63.
+
+* **Anubis: the challenge on the first uncached page, no counter.**  The
+  per-address counter (`anubis_page`, 4 uncached PHP pages a minute, the
+  5th challenged) is gone.  A request without a pass cookie that reaches
+  PHP now gets the challenge at once, on XenForo, WordPress, Chevereto and
+  generic PHP alike: the same rule per app, `$anubis_challenge_<app>` in
+  `h5bp/anubis/available/http.conf`, read by every `*_page_limit.conf` and
+  every `@*_guest_cache_limited` location.  Guest-cache hits and static
+  files still never see Anubis.
+  An expired guest-cache entry is served as is (STALE) to a visitor the
+  gate would challenge, through one more cache-only lookup
+  (`@*_guest_cache_stale`, never PHP); the challenge comes only when there
+  is no entry at all.  Pass holders, loopback and crawlers refresh it as
+  before.  Without this every expired page challenged cookie-less guests.
+  - Never challenged: loopback, verified search-engine crawlers,
+    `/job.php`; credential POSTs (`limit_req_login` still answers 429 over
+    its limit, for pass holders too; a pass cookie is not checked on them,
+    so an invalid one cannot drop a login form); and each app's own
+    resources, which a page embeds, a feed reader polls or a payment
+    provider calls.  XenForo: attachments, XFMG full media, RSS feeds
+    (forums, featured, search forums, XFMG albums and categories),
+    `oembed.php`, `embed.php`, the service worker's `sw/cache.json` and
+    `sw/offline`, `payment_callback.php`.  WordPress: feeds and their types,
+    core and SEO-plugin sitemaps, post embeds, WooCommerce `wc-api`.
+    Chevereto: `/oembed/`.  Every app, generic PHP included: `robots.txt`,
+    `favicon.ico` and `/.well-known/` when PHP answers them (WordPress
+    generates robots.txt).  A query that overrides the
+    route (`_xfRoute`, a `%` in a parameter name) is never a resource, and
+    one app's routes never open another app's pages.
+  - Limited instead of challenged, without a pass cookie: AJAX
+    (`X-Requested-With: XMLHttpRequest`, exact and case-sensitive) and API
+    reads (`/api/`, `/rest/vN/`, `/wp-json/`, `?rest_route=`,
+    `admin-ajax.php`, `wc-ajax`, CORS preflights): `anubis_aux`, 30 a
+    minute after a burst of 60 per address; POST, PUT, PATCH and DELETE
+    (forms, uploads, AJAX writes): `anubis_post`, 60 a minute after 200.
+    A challenge in their place would lose the request, and a guest who only
+    read cached pages has no pass cookie.  Over the limit, the challenge.
+  - With Anubis down, the fail-open locations now refuse (429) a request a
+    limit already rejected: nginx runs limit_req once per request, so such a
+    request used to pass `anubis_open` unchecked.
+  - CI checks every include, cache location (the stale lookups too), gate
+    and fail-open location for the rule.
+
 ### Local fork changes (December 11, 2026, 1.7.19)
 
 For ubuntu-setup-script 1.22.62.

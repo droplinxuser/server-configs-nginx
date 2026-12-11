@@ -286,7 +286,7 @@ else
     | grep -vE '^$|^fastcgi_pass |^fastcgi_cache_(lock|background_update|use_stale|min_uses) '; }
   want=$(sed -n '/^location @xf_guest_cache {/,/^}/p' "$x" | sed '1d;$d' | xf_cache_dirs)
   [[ -n $want ]] || bad "$x: no location @xf_guest_cache"
-  for loc in xf_guest_cache_lookup xf_guest_cache_limited anubis_gate_xf_cache anubis_open_xf_cache; do
+  for loc in xf_guest_cache_lookup xf_guest_cache_stale xf_guest_cache_limited anubis_gate_xf_cache anubis_open_xf_cache; do
     got=$(sed -n "/^location @${loc} {/,/^}/p" "$ax" | sed '1d;$d' | xf_cache_dirs \
       | grep -vE '^(if |fastcgi_next_upstream |error_log |recursive_error_pages |error_page |limit_req |limit_req_status |auth_request )')
     [[ -n $got ]] || { bad "$ax: no location @${loc}"; continue; }
@@ -303,20 +303,38 @@ else
   c=h5bp/php_chev_cache.conf
   want=$(sed -n '/^location @chev_guest_cache {/,/^}/p' "$c" | sed '1d;$d' | xf_cache_dirs)
   [[ -n $want ]] || bad "$c: no location @chev_guest_cache"
-  for loc in chev_guest_cache_lookup chev_guest_cache_limited anubis_gate_chev_cache anubis_open_chev_cache; do
+  for loc in chev_guest_cache_lookup chev_guest_cache_stale chev_guest_cache_limited anubis_gate_chev_cache anubis_open_chev_cache; do
     got=$(sed -n "/^location @${loc} {/,/^}/p" "$as" | sed '1d;$d' | xf_cache_dirs | grep -vE "$gate_extra")
     [[ -n $got ]] || { bad "$as: no location @${loc}"; continue; }
     diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2 \
       || bad "$as: @${loc} differs from @chev_guest_cache in $c (copy the change over)"
   done
   want=$(xf_cache_dirs < h5bp/php_wp_handler.conf)
-  got=$(sed -n '/^location @wp_guest_cache_lookup {/,/^}/p' "$as" | sed '1d;$d' | xf_cache_dirs | grep -vE "$gate_extra")
-  diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2 \
-    || bad "$as: @wp_guest_cache_lookup differs from h5bp/php_wp_handler.conf (copy the change over)"
+  for loc in wp_guest_cache_lookup wp_guest_cache_stale; do
+    got=$(sed -n "/^location @${loc} {/,/^}/p" "$as" | sed '1d;$d' | xf_cache_dirs | grep -vE "$gate_extra")
+    [[ -n $got ]] || { bad "$as: no location @${loc}"; continue; }
+    diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2 \
+      || bad "$as: @${loc} differs from h5bp/php_wp_handler.conf (copy the change over)"
+  done
+  # 1.7.20: a visitor the gate would challenge gets an expired entry first
+  for loc in xf_guest_cache_stale chev_guest_cache_stale wp_guest_cache_stale; do
+    sed -n "/^location @${loc} {/,/^}/p" h5bp/anubis/available/*server.conf | grep -qxF '    fastcgi_cache_use_stale error;' \
+      || bad "h5bp/anubis: @${loc} must serve an expired entry (fastcgi_cache_use_stale error)"
+    sed -n "/^location @${loc} {/,/^}/p" h5bp/anubis/available/*server.conf | grep -qxF '    fastcgi_pass anubis_cache_only;' \
+      || bad "h5bp/anubis: @${loc} must never reach PHP (fastcgi_pass anubis_cache_only)"
+  done
   # Every status a counter raises is mapped at the server level, and every
   # counter is included where it belongs (and never in wp-cron.php).
   for pl in h5bp/anubis/available/*_page_limit.conf; do
     grep -qx 'recursive_error_pages on;' "$pl" || bad "$pl: recursive_error_pages on is required"
+    # 1.7.20: every include sends $anubis_challenge to the gate, right after
+    # the pass cookie, and limits AJAX/API reads (anubis_aux) and writes
+    # (anubis_post).
+    grep -qE '^if \(\$anubis_challenge_(xf|wp|chev|php)\) \{ return 4[0-9][0-9]; \}$' "$pl" || bad "$pl: if (\$anubis_challenge_<app>) { return 4xx; } is missing"
+    # a cacheable request must take the cache lookup before the gate
+    awk '/_anubis_cacheable\) / { c = NR } /^if \(\$anubis_challenge_/ { g = NR } END { exit !(c == 0 || c < g) }' "$pl" || bad "$pl: the cache lookup test must come before the challenge"
+    grep -qx 'limit_req zone=anubis_aux burst=60 nodelay;' "$pl" || bad "$pl: limit_req zone=anubis_aux is missing"
+    grep -qx 'limit_req zone=anubis_post burst=200 nodelay;' "$pl" || bad "$pl: limit_req zone=anubis_post is missing"
     [[ $pl == */xf_page_limit.conf ]] && continue
     for st in $(sed -e 's/#.*//' "$pl" | grep -oE 'return 4[0-9][0-9];|limit_req_status 4[0-9][0-9];' | grep -oE '4[0-9][0-9]' | grep -v '^404$' | sort -u); do
       grep -qE "^error_page $st = @" "$as" || bad "$as: no server-level error_page for $st ($pl)"
@@ -356,8 +374,28 @@ done
 # location's error_page and the chain stops at the first hop.
 grep -qx 'recursive_error_pages on;' h5bp/anubis/available/xf_page_limit.conf \
   || bad "h5bp/anubis/available/xf_page_limit.conf: recursive_error_pages on is required"
+# 1.7.20: the per-minute page counter is gone; each *_limited cache
+# location sends $anubis_challenge to its gate.
+grep -rqE 'zone=anubis_page[ ;]|anubis_page\b[^_]' h5bp/anubis/available/*_page_limit.conf h5bp/anubis/available/*server.conf \
+  && bad "h5bp/anubis: zone anubis_page is gone (1.7.20); use \$anubis_challenge"
+for l in xf_guest_cache_limited chev_guest_cache_limited wp_guest_cache_limited; do
+  sed -n "/^location @${l} {/,/^}/p" h5bp/anubis/available/*server.conf | grep -qE '^    if \(\$anubis_challenge_(xf|wp|chev)\) \{ return 4[0-9][0-9]; \}$' \
+    || bad "h5bp/anubis: @${l} must send \$anubis_challenge_<app> to the gate"
+done
+# A credential POST reaches a gate only after limit_req_login rejected it;
+# the gate answers 429 (else a pass holder would pass the limit).
+for l in anubis_gate_xf anubis_gate_php anubis_gate_chev_plain anubis_gate_chev anubis_gate_wp; do
+  sed -n "/^location @${l} {/,/^}/p" h5bp/anubis/available/*server.conf | grep -qxF '    if ($anubis_login_post) { return 429; }' \
+    || bad "h5bp/anubis: @${l} must answer 429 to a credential POST"
+done
+# limit_req runs once per request: a fail-open location refuses what a gated
+# location already rejected.
+for l in $(grep -ohE '^location @anubis_open_[a-z_]+' h5bp/anubis/available/*server.conf | sed 's/.*@//'); do
+  sed -n "/^location @${l} {/,/^}/p" h5bp/anubis/available/*server.conf | grep -qxF '    if ($limit_req_status = REJECTED) { return 429; }' \
+    || bad "h5bp/anubis: @${l} must refuse a request a limit already rejected"
+done
 # Fail open (1.7.11): every auth_request 500 goes to a location limited by
-# anubis_open.  A pass cookie skips the 4-a-minute counter, so an unlimited
+# anubis_open.  A pass cookie skips the challenge, so an unlimited
 # fail-open location served PHP to any junk cookie while Anubis was slow.
 for l in $(sed -e 's/#.*//' h5bp/anubis/available/*.conf | awk '$1 == "error_page" && $2 == "500" { sub(/;$/, "", $4); sub(/^@/, "", $4); print $4 }' | sort -u); do
   sed -n "/^location @${l} {/,/^}/p" h5bp/anubis/available/*.conf | grep -q 'limit_req zone=anubis_open ' \
