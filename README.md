@@ -116,6 +116,12 @@ or `--optimize anubis=on`)
   (`anubis_post`). Over it, the challenge.
 - If Anubis is down, pages are served unchecked (2 a second after a burst
   of 30 per address); a request over a limit gets 429.
+- Behind a CDN: the pass cookie arrives on a 302 from
+  `/.within.website/x/cmd/anubis/api/pass-challenge`.  A CDN cache rule
+  that stores it (Cloudflare with an Edge TTL that ignores `no-store`)
+  strips the cookie and every visitor loops on the challenge: bypass the
+  cache for `/.within.website/x/cmd/anubis/api/`.  `uss-cdn-probe` there
+  answers like a solved challenge so setup.sh can test this.
 - Needs nginx with `auth_request` (setup.sh build recipe 9). CI keeps the
   gate's cache locations in step with the guest caches and runs `nginx -t`
   with the gate on.

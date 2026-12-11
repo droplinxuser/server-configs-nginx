@@ -382,6 +382,13 @@ for l in xf_guest_cache_limited chev_guest_cache_limited wp_guest_cache_limited;
   sed -n "/^location @${l} {/,/^}/p" h5bp/anubis/available/*server.conf | grep -qE '^    if \(\$anubis_challenge_(xf|wp|chev)\) \{ return 4[0-9][0-9]; \}$' \
     || bad "h5bp/anubis: @${l} must send \$anubis_challenge_<app> to the gate"
 done
+# 1.7.21: setup.sh's CDN probe answers like a solved challenge (302,
+# no-store, a cookie) with its marker; without one of them the check
+# cannot tell a CDN that drops the pass cookie.
+probe=$(sed -n '/^location = \/\.within\.website\/x\/cmd\/anubis\/api\/uss-cdn-probe {/,/^}/p' h5bp/anubis/locations.conf)
+for want in 'add_header Cache-Control "no-store" always;' 'add_header Set-Cookie "uss_cdn_probe=1;' 'add_header X-Uss-Cdn-Probe "1" always;' 'return 302 /;'; do
+  grep -qF "$want" <<<"$probe" || bad "h5bp/anubis/locations.conf: the uss-cdn-probe location needs: $want"
+done
 # A credential POST reaches a gate only after limit_req_login rejected it;
 # the gate answers 429 (else a pass holder would pass the limit).
 for l in anubis_gate_xf anubis_gate_php anubis_gate_chev_plain anubis_gate_chev anubis_gate_wp; do

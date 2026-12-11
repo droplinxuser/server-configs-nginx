@@ -1,3 +1,17 @@
+### Local fork changes (December 11, 2026, 1.7.21)
+
+For ubuntu-setup-script 1.22.64.
+
+* **Anubis: a CDN probe.**  `/.within.website/x/cmd/anubis/api/uss-cdn-probe`
+  (`h5bp/anubis/locations.conf`, only while the gate is on) answers like a
+  solved challenge: 302, `Cache-Control: no-store`, a 60-second cookie
+  scoped to its own path, and an `X-Uss-Cdn-Probe` marker.  Anubis is not
+  asked.  setup.sh fetches it through each gated site's public name: the
+  marker without the cookie means a CDN in front drops the pass cookie.
+  Found on a live forum: a Cloudflare cache rule that ignored `no-store`
+  stored the pass 302 and stripped its `Set-Cookie`, so every visitor
+  looped on the challenge.  CI checks the probe's headers.
+
 ### Local fork changes (December 11, 2026, 1.7.20)
 
 For ubuntu-setup-script 1.22.63.
