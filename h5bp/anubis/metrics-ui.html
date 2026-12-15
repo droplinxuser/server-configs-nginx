@@ -18,26 +18,26 @@
   script (it would not run under this CSP).
 -->
 <style>
-/* One palette with the challenge page and nginx's error pages (1.7.26):
-   red #C0392B (dark #E05A4B), charcoal #1E1E1E, off-white #F8F9FA, slate
-   #4A5568 / #2C3E50.  Amber marks warnings only. */
+/* One palette with the challenge page and nginx's error pages (1.7.27), after
+   Facebook's: blue #1877F2 (dark #2D88FF), green #42B72A, grey #F0F2F5,
+   text #1C1E21 / #65676B; dark #18191A / #242526.  Amber marks warnings only. */
 :root {
-  --bg: #F8F9FA; --fg: #1E1E1E; --muted: #4A5568; --card: #FFFFFF; --border: #E6E8EB;
-  --soft: #F1F3F5; --grid: #E6E8EB; --red: #C0392B; --red-a: rgba(192,57,43,.22);
-  --slate: #2C3E50; --slate-a: rgba(44,62,80,.20); --amber: #b45309; --ok: #4A5568;
-  --tip: #FFFFFF; --ring: rgba(192,57,43,.35);
+  --bg: #F0F2F5; --fg: #1C1E21; --muted: #65676B; --card: #FFFFFF; --border: #DADDE1;
+  --soft: #E4E6EB; --grid: #E4E6EB; --accent: #1877F2; --accent-a: rgba(24,119,242,.20);
+  --second: #42B72A; --second-a: rgba(66,183,42,.20); --amber: #b45309; --ok: #65676B;
+  --tip: #FFFFFF; --ring: rgba(24,119,242,.40);
 }
 :root[data-theme="dark"] {
-  --bg: #161616; --fg: #F8F9FA; --muted: #B4BCC8; --card: #222222; --border: #34363A;
-  --soft: #2A2C30; --grid: #34363A; --red: #E05A4B; --red-a: rgba(224,90,75,.28);
-  --slate: #8FA3B8; --slate-a: rgba(143,163,184,.22); --amber: #f59e0b; --ok: #A9B4C2;
-  --tip: #222222;
+  --bg: #18191A; --fg: #E4E6EB; --muted: #B0B3B8; --card: #242526; --border: #3E4042;
+  --soft: #3A3B3C; --grid: #3E4042; --accent: #2D88FF; --accent-a: rgba(45,136,255,.28);
+  --second: #45BD62; --second-a: rgba(69,189,98,.24); --amber: #f59e0b; --ok: #B0B3B8;
+  --tip: #242526; --ring: rgba(45,136,255,.45);
 }
 * { box-sizing: border-box; }
 html { background: var(--bg); }
 body {
   margin: 0; color: var(--fg); background: var(--bg);
-  font: 14px/1.5 Inter, "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
+  font: 14px/1.5 -apple-system, "Segoe UI", Helvetica, Arial, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 .wrap { max-width: 1240px; margin: 0 auto; padding: 0 20px; }
@@ -50,7 +50,7 @@ nav { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(-
   border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--muted); background: var(--card);
 }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-.dot.on { background: var(--red); box-shadow: 0 0 0 3px var(--red-a); }
+.dot.on { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-a); }
 .dot.err { background: var(--amber); }
 select, button.icon {
   height: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--card);
@@ -81,14 +81,14 @@ main { padding: 22px 0 48px; }
 .stat .v { font-size: 28px; font-weight: 700; letter-spacing: -.02em; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .stat .s { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .meter { height: 6px; background: var(--soft); border-radius: 99px; overflow: hidden; margin-top: 10px; }
-.meter > span { display: block; height: 100%; width: 0; background: var(--red); border-radius: 99px; transition: width .4s ease; }
-.meter.slate > span { background: var(--slate); }
+.meter > span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .4s ease; }
+.meter.second > span { background: var(--second); }
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; height: 200px; }
 .chart text { fill: var(--muted); font-size: 11px; font-family: inherit; }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin: -6px 0 10px; flex-wrap: wrap; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-.c-red { background: var(--red); } .c-slate { background: var(--slate); }
+.c-accent { background: var(--accent); } .c-second { background: var(--second); }
 .empty { height: 200px; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; padding: 0 20px; }
 .tip {
   position: absolute; pointer-events: none; display: none; min-width: 150px; z-index: 3;
@@ -105,11 +105,11 @@ tr:last-child td { border-bottom: 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 16px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; word-break: break-all; }
 .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--border); color: var(--muted); }
-.badge.hot { color: var(--red); border-color: var(--red-a); background: var(--red-a); }
+.badge.hot { color: var(--accent); border-color: var(--accent-a); background: var(--accent-a); }
 .rowbar { width: 140px; }
 @media (max-width: 640px) { .rowbar { display: none; } }
 footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: center; }
-.card.top { border-top: 3px solid #C0392B; }
+.card.top { border-top: 3px solid var(--accent); }
 .filter { height: 32px; width: 100%; max-width: 280px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--fg); font: inherit; font-size: 13px; padding: 0 10px; margin-bottom: 12px; }
 .filter:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 details.fam { border-bottom: 1px solid var(--border); }
@@ -126,7 +126,7 @@ details.fam td { padding: 6px 0; }
 <nav>
   <div class="wrap bar">
     <div class="logo">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#C0392B"/><path d="M12 5l6 2.5v4.2c0 3.6-2.5 6.5-6 7.8-3.5-1.3-6-4.2-6-7.8V7.5L12 5z" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.3 12.2l1.9 1.9 3.6-3.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#1877F2"/><path d="M12 5l6 2.5v4.2c0 3.6-2.5 6.5-6 7.8-3.5-1.3-6-4.2-6-7.8V7.5L12 5z" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.3 12.2l1.9 1.9 3.6-3.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span>Bot Check</span>
     </div>
     <span class="pill"><span class="dot" id="dot"></span><span class="txt" id="updated">Loading</span></span>
@@ -170,29 +170,29 @@ details.fam td { padding: 6px 0; }
     <div class="card stat">
       <div class="k">Memory <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 10v4M12 10v4M16 10v4"/></svg></div>
       <div class="v" id="s-mem">&ndash;</div><div class="s" id="s-mem-r">&nbsp;</div>
-      <div class="meter slate"><span id="s-mem-bar"></span></div>
+      <div class="meter second"><span id="s-mem-bar"></span></div>
     </div>
   </section>
 
   <section class="grid charts">
     <div class="card">
       <h3>Challenges</h3><p class="desc">Issued and solved per minute</p>
-      <div class="legend"><span><i class="c-red"></i>Issued</span><span><i class="c-slate"></i>Solved</span></div>
+      <div class="legend"><span><i class="c-accent"></i>Issued</span><span><i class="c-second"></i>Solved</span></div>
       <div class="chart" id="c-chal"></div>
     </div>
     <div class="card">
       <h3>Gate decisions</h3><p class="desc">Requests Anubis ruled on, per minute</p>
-      <div class="legend"><span><i class="c-red"></i>Decisions</span></div>
+      <div class="legend"><span><i class="c-accent"></i>Decisions</span></div>
       <div class="chart" id="c-dec"></div>
     </div>
     <div class="card">
       <h3>CPU usage</h3><p class="desc">Share of one CPU core used by Anubis</p>
-      <div class="legend"><span><i class="c-red"></i>CPU</span></div>
+      <div class="legend"><span><i class="c-accent"></i>CPU</span></div>
       <div class="chart" id="c-cpu"></div>
     </div>
     <div class="card">
       <h3>Memory usage</h3><p class="desc">Resident memory and Go heap in use</p>
-      <div class="legend"><span><i class="c-red"></i>Resident</span><span><i class="c-slate"></i>Heap</span></div>
+      <div class="legend"><span><i class="c-accent"></i>Resident</span><span><i class="c-second"></i>Heap</span></div>
       <div class="chart" id="c-mem"></div>
     </div>
     <div class="card">
@@ -201,7 +201,7 @@ details.fam td { padding: 6px 0; }
     </div>
     <div class="card">
       <h3>Goroutines</h3><p class="desc">Concurrent work inside Anubis</p>
-      <div class="legend"><span><i class="c-slate"></i>Goroutines</span></div>
+      <div class="legend"><span><i class="c-second"></i>Goroutines</span></div>
       <div class="chart" id="c-gor"></div>
     </div>
     <div class="card wide top">
@@ -404,7 +404,7 @@ details.fam td { padding: 6px 0; }
     $("h-desc").textContent = "Median " + ms(q(0.5)) + " · 90% within " + ms(q(0.9)) + " · average " + ms(total / count) + " · " + num(count) + " solved";
     var W = box.clientWidth || 560, H = 200, L = 4, R = 4, T = 16, B = 24, max = 1;
     bars.forEach(function (b) { max = Math.max(max, b.c); });
-    var bw = (W - L - R) / bars.length, col = css("--red");
+    var bw = (W - L - R) / bars.length, col = css("--accent");
     var svg = sv("svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none", role: "img", "aria-label": "Time to solve, by range" });
     svg.appendChild(sv("line", { x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: css("--grid") }));
     bars.forEach(function (b, i) {
@@ -526,11 +526,11 @@ details.fam td { padding: 6px 0; }
     $("s-mem-r").textContent = limOk ? pct(rss / lim * 100) + " of the " + bytes(lim) + " limit" : "resident";
     $("s-mem-bar").style.width = limOk && rss ? Math.min(100, rss / lim * 100).toFixed(1) + "%" : "0";
 
-    area($("c-chal"), [{ key: "issued", name: "Issued", color: "--red" }, { key: "solved", name: "Solved", color: "--slate" }], function (v, ax) { return ax ? short(v) : rate(v); });
-    area($("c-dec"), [{ key: "checks", name: "Decisions", color: "--red" }], function (v, ax) { return ax ? short(v) : rate(v); });
-    area($("c-cpu"), [{ key: "cpu", name: "CPU", color: "--red" }], function (v) { return pct(v); }, { max: 1 });
-    area($("c-mem"), [{ key: "rss", name: "Resident", color: "--red" }, { key: "heap", name: "Heap", color: "--slate" }], function (v) { return bytes(v); }, { left: 60 });
-    area($("c-gor"), [{ key: "gor", name: "Goroutines", color: "--slate" }], function (v) { return num(v); });
+    area($("c-chal"), [{ key: "issued", name: "Issued", color: "--accent" }, { key: "solved", name: "Solved", color: "--second" }], function (v, ax) { return ax ? short(v) : rate(v); });
+    area($("c-dec"), [{ key: "checks", name: "Decisions", color: "--accent" }], function (v, ax) { return ax ? short(v) : rate(v); });
+    area($("c-cpu"), [{ key: "cpu", name: "CPU", color: "--accent" }], function (v) { return pct(v); }, { max: 1 });
+    area($("c-mem"), [{ key: "rss", name: "Resident", color: "--accent" }, { key: "heap", name: "Heap", color: "--second" }], function (v) { return bytes(v); }, { left: 60 });
+    area($("c-gor"), [{ key: "gor", name: "Goroutines", color: "--second" }], function (v) { return num(v); });
     histogram(s);
     rules(s);
     metrics(s);

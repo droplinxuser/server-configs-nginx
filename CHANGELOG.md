@@ -1,3 +1,16 @@
+### Local fork changes (December 15, 2026, 1.7.27)
+
+For ubuntu-setup-script 1.22.71.
+
+* **The Anubis dashboard takes the Facebook palette**, with the challenge
+  page and nginx's error pages (ubuntu-setup-script 1.22.71): blue
+  `#1877F2` (`#2D88FF` in dark mode), green `#42B72A` (`#45BD62`) for the
+  second series, grey `#F0F2F5`, text `#1C1E21` / `#65676B`, dark
+  `#18191A` / `#242526`.  Amber still marks warnings.  The colour
+  variables and classes are named for their role (`--accent`, `--second`,
+  `c-accent`, `c-second`) instead of their old colour.  Both CSP hashes in
+  `h5bp/anubis/locations.conf` follow.
+
 ### Local fork changes (December 15, 2026, 1.7.26)
 
 For ubuntu-setup-script 1.22.70.
