@@ -1,3 +1,24 @@
+### Local fork changes (December 15, 2026, 1.7.28)
+
+For ubuntu-setup-script 1.22.73.
+
+* **Refused paths answer 404, and nothing reaches the error log.**  Every
+  path rule (`h5bp/location/security_*.conf`, the PHP and Chevereto
+  templates, `wp-cron.php` from the network) answered 403 through
+  `deny all`, and nginx logs "access forbidden by rule" at error level for
+  each one, so scanners filled the error logs.  They now `return 404`,
+  which logs nothing and looks like a missing file to a scanner.  The 404
+  limiter (`h5bp/errors/limit_req_errors.conf`) counts them, so refused
+  and missing paths share one bucket of 20 a minute per address after 10.
+* The per-app combined rules (XenForo, WordPress, Chevereto, Flarum) have
+  one answer for every tier: the `*_deny_nf` captures and their `if`
+  tests are gone.  The uploader accept-list rule (`/x/.aac,.png`) is
+  folded into the dotfile rule, which answers the same 404.
+* `wp-cron.php` stays loopback-only through the `$login_req_whitelist`
+  geo (127.0.0.0/8, ::1) instead of `allow`/`deny`.
+* Unchanged: method restrictions (`limit_except ... { deny all; }`) keep
+  their 403, and so does the 403 limiter for them.
+
 ### Local fork changes (December 15, 2026, 1.7.27)
 
 For ubuntu-setup-script 1.22.71.
