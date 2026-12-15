@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Bot Check monitor</title>
 <!--
-  Anubis monitor (server-configs-nginx 1.7.24).  `location =
+  Anubis monitor (server-configs-nginx 1.7.24; every metric and the shared palette since 1.7.26).  `location =
   /setup-anubis-metrics` (h5bp/anubis/locations.conf) serves this file
   behind basic auth; the script reads Anubis's counters from
   /setup-anubis-metrics/data (same login) and draws them.  Nothing is
@@ -18,17 +18,20 @@
   script (it would not run under this CSP).
 -->
 <style>
+/* One palette with the challenge page and nginx's error pages (1.7.26):
+   red #C0392B (dark #E05A4B), charcoal #1E1E1E, off-white #F8F9FA, slate
+   #4A5568 / #2C3E50.  Amber marks warnings only. */
 :root {
-  --bg: #ffffff; --fg: #18181b; --muted: #71717a; --card: #ffffff; --border: #e4e4e7;
-  --soft: #f4f4f5; --grid: #e4e4e7; --red: #C0392B; --red-a: rgba(192,57,43,.22);
+  --bg: #F8F9FA; --fg: #1E1E1E; --muted: #4A5568; --card: #FFFFFF; --border: #E6E8EB;
+  --soft: #F1F3F5; --grid: #E6E8EB; --red: #C0392B; --red-a: rgba(192,57,43,.22);
   --slate: #2C3E50; --slate-a: rgba(44,62,80,.20); --amber: #b45309; --ok: #4A5568;
-  --tip: #ffffff; --ring: rgba(192,57,43,.35);
+  --tip: #FFFFFF; --ring: rgba(192,57,43,.35);
 }
 :root[data-theme="dark"] {
-  --bg: #09090b; --fg: #fafafa; --muted: #a1a1aa; --card: #0c0c0f; --border: #27272a;
-  --soft: #18181b; --grid: #27272a; --red: #E05A4B; --red-a: rgba(224,90,75,.28);
+  --bg: #161616; --fg: #F8F9FA; --muted: #B4BCC8; --card: #222222; --border: #34363A;
+  --soft: #2A2C30; --grid: #34363A; --red: #E05A4B; --red-a: rgba(224,90,75,.28);
   --slate: #8FA3B8; --slate-a: rgba(143,163,184,.22); --amber: #f59e0b; --ok: #A9B4C2;
-  --tip: #18181b;
+  --tip: #222222;
 }
 * { box-sizing: border-box; }
 html { background: var(--bg); }
@@ -106,6 +109,16 @@ tr:last-child td { border-bottom: 0; }
 .rowbar { width: 140px; }
 @media (max-width: 640px) { .rowbar { display: none; } }
 footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: center; }
+.card.top { border-top: 3px solid #C0392B; }
+.filter { height: 32px; width: 100%; max-width: 280px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--fg); font: inherit; font-size: 13px; padding: 0 10px; margin-bottom: 12px; }
+.filter:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+details.fam { border-bottom: 1px solid var(--border); }
+details.fam:last-child { border-bottom: 0; }
+details.fam summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 16px; align-items: baseline; padding: 10px 0; cursor: pointer; list-style: none; }
+details.fam summary::-webkit-details-marker { display: none; }
+details.fam summary .h { display: block; color: var(--muted); font-size: 12px; font-family: inherit; word-break: normal; }
+details.fam table { margin: 0 0 12px; }
+details.fam td { padding: 6px 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>
 </head>
@@ -191,9 +204,15 @@ footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: cen
       <div class="legend"><span><i class="c-slate"></i>Goroutines</span></div>
       <div class="chart" id="c-gor"></div>
     </div>
-    <div class="card wide">
+    <div class="card wide top">
       <h3>Decisions by rule</h3><p class="desc">What the gate decided, since Anubis started</p>
       <div id="rules"><div class="empty">No decisions yet.</div></div>
+    </div>
+    <div class="card wide">
+      <h3>All metrics</h3><p class="desc" id="m-desc">Every number Anubis reports, as of the last refresh</p>
+      <label class="sr" for="m-filter">Filter metrics</label>
+      <input class="filter" id="m-filter" type="search" placeholder="Filter by name or label" autocomplete="off">
+      <div id="metrics"><div class="empty">Loading.</div></div>
     </div>
   </section>
 
@@ -225,12 +244,18 @@ footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: cen
   });
 
   // ---- Prometheus text -> [{name, labels, value}]
+  var META = {};   // family -> {help, type}, from the # HELP / # TYPE lines
   function parse(text) {
-    var out = [], lines = text.split("\n");
+    var out = [], lines = text.split("\n"), mm;
+    META = {};
     var re = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{(.*)\})?\s+(\S+)/, lre = /([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"/g;
     for (var i = 0; i < lines.length; i++) {
       var l = lines[i], m, lm;
-      if (!l || l.charAt(0) === "#" || !(m = re.exec(l))) continue;
+      if (l && l.charAt(0) === "#") {
+        if ((mm = /^# (HELP|TYPE) (\S+) ?(.*)$/.exec(l))) { var f = META[mm[2]] || (META[mm[2]] = {}); f[mm[1] === "HELP" ? "help" : "type"] = mm[3].replace(/\\n/g, " ").replace(/\\\\/g, "\\"); }
+        continue;
+      }
+      if (!l || !(m = re.exec(l))) continue;
       var labels = {};
       if (m[3]) { lre.lastIndex = 0; while ((lm = lre.exec(m[3])) !== null) labels[lm[1]] = lm[2].replace(/\\"/g, '"').replace(/\\n/g, " ").replace(/\\\\/g, "\\"); }
       var v = m[4] === "+Inf" ? Infinity : parseFloat(m[4]);
@@ -418,6 +443,58 @@ footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: cen
     t.appendChild(tb); box.appendChild(t);
   }
 
+  // ---- every family, grouped (a histogram's _bucket/_sum/_count under its name)
+  function famOf(n) {
+    var m = /^(.*)_(bucket|sum|count|total|created)$/.exec(n);
+    return m && META[m[1]] && !META[n] ? m[1] : n;
+  }
+  function val(v) { return !isFinite(v) ? String(v) : Math.abs(v) >= 1e15 ? v.toExponential(2) : v % 1 ? (Math.abs(v) < 1 ? v.toPrecision(3) : v.toFixed(2)) : nf.format(v); }
+  function labelText(l) { var k = Object.keys(l); return k.length ? k.map(function (x) { return x + "=" + l[x]; }).join(", ") : "(no labels)"; }
+  var openFams = {};
+  function metrics(s) {
+    var box = $("metrics"), q = ($("m-filter").value || "").toLowerCase(), fams = {}, order = [];
+    s.forEach(function (x) { var f = famOf(x.name); if (!fams[f]) { fams[f] = []; order.push(f); } fams[f].push(x); });
+    order.sort();
+    var shown = 0, series = 0;
+    var frag = document.createDocumentFragment();
+    order.forEach(function (f) {
+      var rows = fams[f], meta = META[f] || {}, type = meta.type || "untyped";
+      series += rows.length;
+      if (q && f.toLowerCase().indexOf(q) < 0 && (meta.help || "").toLowerCase().indexOf(q) < 0 &&
+          !rows.some(function (r) { return labelText(r.labels).toLowerCase().indexOf(q) >= 0; })) return;
+      shown++;
+      var d = el("details", { "class": "fam" }), sm = el("summary"), nm = el("span", { "class": "mono" }, f);
+      if (openFams[f]) d.open = true;
+      d.addEventListener("toggle", function () { openFams[f] = d.open; });
+      if (meta.help) nm.appendChild(el("span", { "class": "h" }, meta.help));
+      sm.appendChild(nm);
+      sm.appendChild(el("span", { "class": "badge" }, type));
+      var main = type === "histogram" || type === "summary"
+        ? num(rows.filter(function (r) { return /_count$/.test(r.name); }).reduce(function (a, r) { return a + r.value; }, 0)) + " observed"
+        : rows.length === 1 ? val(rows[0].value) : val(rows.reduce(function (a, r) { return a + r.value; }, 0)) + " in " + rows.length;
+      sm.appendChild(el("span", { "class": "num" }, main));
+      d.appendChild(sm);
+      var t = el("table"), tb = el("tbody");
+      rows.slice(0, 300).forEach(function (r) {
+        var tr = el("tr");
+        tr.appendChild(el("td", { "class": "mono" }, (r.name !== f ? r.name.slice(f.length) + " " : "") + labelText(r.labels)));
+        tr.appendChild(el("td", { "class": "num" }, val(r.value)));
+        tb.appendChild(tr);
+      });
+      if (rows.length > 300) { var more = el("tr"); more.appendChild(el("td", { colspan: "2" }, (rows.length - 300) + " more not shown")); tb.appendChild(more); }
+      t.appendChild(tb); d.appendChild(t); frag.appendChild(d);
+    });
+    clear(box);
+    if (!shown) box.appendChild(el("div", { "class": "empty" }, q ? "No metric matches the filter." : "No metrics in the answer."));
+    else box.appendChild(frag);
+    $("m-desc").textContent = order.length + " metrics, " + num(series) + " series" + (q ? " · " + shown + " match" : "") + " · as of the last refresh";
+  }
+  function dur(sec) {
+    if (sec == null || !isFinite(sec) || sec < 0) return "–";
+    var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+    return d ? d + " d " + h + " h" : h ? h + " h " + m + " min" : m + " min";
+  }
+
   function chip(label, value) { var c = el("span", { "class": "chip" }, label + " "); c.appendChild(el("b", null, value)); return c; }
 
   function render(s, rates) {
@@ -425,6 +502,10 @@ footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: cen
     $("title").textContent = "Anubis on " + location.host;
     var chips = $("chips"); clear(chips);
     var gi = all(s, "go_info")[0], lim = one(s, "go_gc_gomemlimit_bytes");
+    var bi = s.filter(function (x) { return /_build_info$/.test(x.name) && x.name !== "go_build_info" && x.labels.version; })[0];
+    if (bi) chips.appendChild(chip("Version", bi.labels.version));
+    var st = one(s, "process_start_time_seconds");
+    if (st) chips.appendChild(chip("Up", dur(Date.now() / 1000 - st)));
     if (gi && gi.labels.version) chips.appendChild(chip("Go", gi.labels.version.replace(/^go/, "")));
     chips.appendChild(chip("CPUs", num(one(s, "go_sched_gomaxprocs_threads"))));
     if (lim && lim < 1e15) chips.appendChild(chip("Memory limit", bytes(lim)));
@@ -452,6 +533,7 @@ footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: cen
     area($("c-gor"), [{ key: "gor", name: "Goroutines", color: "--slate" }], function (v) { return num(v); });
     histogram(s);
     rules(s);
+    metrics(s);
   }
 
   // ---- loop
@@ -520,6 +602,8 @@ footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: cen
     $("dot").className = timer ? "dot on" : "dot";
     if (!timer) $("updated").textContent = sec > 0 ? "Paused in background" : "Paused";
   }
+  var ft = null;
+  $("m-filter").addEventListener("input", function () { clearTimeout(ft); ft = setTimeout(function () { if (last) metrics(last.s); }, 120); });
   $("every").addEventListener("change", function () { schedule(); if (timer) tick(); });
   document.addEventListener("visibilitychange", function () { var was = !!timer; schedule(); if (timer && !was) tick(); });
   var rz = null;

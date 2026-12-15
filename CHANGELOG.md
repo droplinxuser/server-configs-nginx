@@ -1,3 +1,31 @@
+### Local fork changes (December 15, 2026, 1.7.26)
+
+For ubuntu-setup-script 1.22.70.
+
+* **The Anubis dashboard shows every metric.**  A new "All metrics"
+  section lists each family Anubis reports (its help text, type, total
+  and every series with its labels), with a filter; histograms are
+  grouped under their name.  The header adds the Anubis version (from a
+  `*_build_info` metric when present) and its uptime.  The two CSP
+  hashes in `h5bp/anubis/locations.conf` follow the new style and script.
+* **One palette.**  The dashboard takes the colours of the challenge page
+  and of nginx's error pages (ubuntu-setup-script 1.22.70): red `#C0392B`
+  (`#E05A4B` in dark mode), charcoal `#1E1E1E`, off-white `#F8F9FA`,
+  slate `#4A5568` / `#2C3E50`.  Amber still marks warnings.
+* **The CDN canonical link keeps a safe URI only.**  `sample_proxy.conf`
+  sent `Link: <$cdn_origin$request_uri>; rel="canonical"` with the
+  request line as sent, so a crafted URL could put `>`, `,` or `;` into
+  the header and add links of its own.  The new
+  `http.d/cdn_canonical.conf` maps `$request_uri` to
+  `$cdn_canonical_uri`, empty unless every byte is a letter, a digit or
+  one of `/._~%!$&'()*+=:@?-` (no `<>`, `,`, `;`, quotes or spaces); the
+  template uses it.  setup.sh rewrites
+  the line in existing CDN vhosts.
+* **`_xfRoute` skips the XenForo guest cache.**  A request that names its
+  route in `?_xfRoute=` (or `&_xfRoute=`) is rendered by PHP like the
+  other routed URLs instead of being served or stored as a guest page
+  (`$xf_nocache_uri`, `http.d/fastcgi_cache.conf`).
+
 ### Local fork changes (December 12, 2026, 1.7.25)
 
 For ubuntu-setup-script 1.22.69.
