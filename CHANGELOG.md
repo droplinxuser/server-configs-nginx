@@ -1,3 +1,14 @@
+### Local fork changes (December 16, 2026, 1.7.29)
+
+For ubuntu-setup-script 1.22.75.
+
+* **Error pages at `/setup-anubis-metrics` keep their style.**  The
+  dashboard's Content-Security-Policy allows only the dashboard's own
+  inline style and script, but was sent with `always`, so the 401 and
+  403 pages at that address arrived with it and the browser dropped their
+  inline style.  The header now goes only with the dashboard itself; the
+  other security headers stay on every answer.
+
 ### Local fork changes (December 15, 2026, 1.7.28)
 
 For ubuntu-setup-script 1.22.73.
