@@ -299,6 +299,10 @@ grep -qx 'proxy_set_header X-Pass-Family $anubis_pass_family;' h5bp/anubis/proxy
   || bad 'h5bp/anubis/proxy.conf must set X-Pass-Family from $anubis_pass_family'
 sed -n '/^map $anubis_pass_family $anubis_pass_cookie {/,/^}/p' h5bp/anubis/available/http.conf | grep -qE '^    6 +\$anubis_pass_v6;$' \
   || bad 'h5bp/anubis/available/http.conf: an IPv6 client'"'"'s pass must come from $anubis_pass_v6'
+# 1.7.34: an IPv4 pass never stands in for an IPv6 client's (it is refused and
+# stays, so every POST of an open page met the challenge).
+sed -n '/^map $http_cookie $anubis_pass_v6 {/,/^}/p' h5bp/anubis/available/http.conf | grep -qxF '    default "";' \
+  || bad 'h5bp/anubis/available/http.conf: $anubis_pass_v6 must be empty without uss_pass-auth6'
 ax=h5bp/anubis/available/xf_server.conf
 if [[ ! -f $ax ]]; then
   bad "$ax is missing"

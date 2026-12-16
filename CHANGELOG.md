@@ -1,3 +1,20 @@
+### Local fork changes (December 16, 2026, 1.7.34)
+
+For ubuntu-setup-script 1.22.81.
+
+* **Anubis: an open page keeps working when the browser moves to IPv6.**  An
+  IPv6 visitor without an IPv6 pass was judged by the IPv4 one, which is
+  bound to the IPv4 address and always refused.  Anubis then deleted
+  `uss_pass-auth6`, not the refused cookie, so every POST and AJAX request
+  of an open page (the shoutbox, the live connection's token) got the
+  challenge until a new page was loaded and solved it.  Such a visitor now
+  counts as having no pass: pages still get the challenge, POST and AJAX
+  requests the limits for visitors without a pass.
+  - Needs the Anubis build of ubuntu-setup-script 1.22.77 or newer.  An
+    older one never sets `uss_pass-auth6`, so IPv6 visitors would be
+    challenged on every uncached page.
+  - `scripts/ci-guest-refresh-test.sh` covers it; it fails on 1.7.33.
+
 ### Local fork changes (December 16, 2026, 1.7.33)
 
 For ubuntu-setup-script 1.22.80.

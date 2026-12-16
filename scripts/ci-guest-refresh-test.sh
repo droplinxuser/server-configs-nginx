@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runtime test of the Anubis gate's guest cache on XenForo (1.7.33): an expired
-# page is served at once and renewed by the same visit, while the challenge
-# and the stampede protection keep working.
+# Runtime test of the Anubis gate on XenForo: an expired guest page is served
+# at once and renewed by the same visit (1.7.33), while the challenge and the
+# stampede protection keep working; and which pass cookie counts for an IPv4
+# and an IPv6 visitor (1.7.34).
 #
 # Starts a private nginx with this tree's own files (the gate enabled) below a
 # temporary directory, on one loopback port.  Two small Perl servers stand in
@@ -101,7 +102,7 @@ my $w = shift; my $s = IO::Socket::UNIX->new(Local => "$w/run/anubis/anubis.sock
 while (1) {
   my $c = $s->accept or next; my $pid = fork; next if $pid; close $s;
   my $q = ''; while ($q !~ /\r\n\r\n/) { sysread($c, $q, 4096, length $q) or last }
-  my ($st, $b) = $q =~ m{^GET \S*/api/check} ? ($q =~ /uss_pass-auth=good\b/ ? ('200 OK', '') : ('401 Unauthorized', ''))
+  my ($st, $b) = $q =~ m{^GET \S*/api/check} ? ($q =~ /uss_pass-auth6?=good\b/ ? ('200 OK', '') : ('401 Unauthorized', ''))
                                             : ('429 Too Many Requests', '<html id="anubis_challenge"></html>');
   syswrite $c, "HTTP/1.1 $st\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: " . length($b) . "\r\nConnection: close\r\n\r\n$b"; exit;
 }
@@ -203,7 +204,24 @@ warm /threads/f.1/; expire /threads/f.1/
 req $V.73 /threads/f.1/ -I > /dev/null; sleep 0.5
 is "a HEAD renews the whole page" "$(req $V.74 /threads/f.1/) $(grep -c '</html>' "$W/body")" "200 HIT 1"
 
-# 7. PHP down: the old copy, no error.
+# 7. An open page whose browser moved to IPv6 and holds only an IPv4 pass.
+V6=2001:db8:1::7
+OLD='Cookie: uss_pass-auth=old' POST=(-X POST -H 'X-Requested-With: XMLHttpRequest' -d a=1)
+is "IPv6 with only an IPv4 pass: an AJAX POST reaches PHP" "$(req $V6 /shouts/sync "${POST[@]}" -H "$OLD")" "200 BYPASS"
+is "and the next one too" "$(req $V6 /shouts/sync "${POST[@]}" -H "$OLD")" "200 BYPASS"
+n=$(wc -l < "$W/renders"); c=$(req $V6 /threads/new.4/ -H "$OLD")
+is "a page for that visitor still gets the challenge" "${c%% *}:$(grep -c "$CH" "$W/body"):$(( $(wc -l < "$W/renders") - n ))" "429:1:0"
+is "an IPv6 pass is accepted, whatever the IPv4 one is" "$(req $V6 /threads/new.5/ -H "$OLD; uss_pass-auth6=good" | cut -d' ' -f1)" 200
+c=$(req $V6 /threads/new.6/ -H 'Cookie: uss_pass-auth6=forged')
+is "a forged IPv6 pass gets the challenge" "${c%% *}:$(grep -c "$CH" "$W/body")" "429:1"
+is "an IPv4 pass is accepted from IPv4" "$(req $V.90 /threads/new.7/ -H 'Cookie: uss_pass-auth=good' | cut -d' ' -f1)" 200
+c=$(req $V.91 /shouts/sync "${POST[@]}" -H "$OLD")
+is "a refused IPv4 pass on a POST from IPv4 is challenged, as before" "${c%% *}:$(grep -c "$CH" "$W/body")" "429:1"
+st=""; for i in $(seq 1 230); do st+="$(req 2001:db8:2::9 /shouts/sync "${POST[@]}" -H "$OLD" | cut -d' ' -f1) "; done
+n=$(tr ' ' '\n' <<<"$st" | grep -c '^200$' || true); m=$(tr ' ' '\n' <<<"$st" | grep -c '^429$' || true)
+if (( n >= 200 && n < 230 && m == 230 - n )); then ok "such POSTs meet the limit for visitors without a pass ($n of 230 passed)"; else bad "POST limit" "$n passed, $m refused"; fi
+
+# 8. PHP down: the old copy, no error.
 warm /threads/g.1/; expire /threads/g.1/
 kill "$PHP_PID"; wait "$PHP_PID" 2>/dev/null || true; rm -f "$W/run/php/php-fpm.sock"
 is "PHP down: the old copy" "$(req $V.80 /threads/g.1/)" "200 STALE"
