@@ -1,3 +1,28 @@
+### Local fork changes (December 16, 2026, 1.7.33)
+
+For ubuntu-setup-script 1.22.80.
+
+* **Anubis: an expired XenForo guest page is renewed by the guest who asks
+  for it.**  Since 1.7.20 a visitor without a pass got the expired copy from
+  a lookup that never reaches PHP, so only pass holders and crawlers renewed
+  it.  Each such answer also restarted the cache's one-hour `inactive` timer,
+  so a page with steady guest traffic could stay hours old instead of 5
+  minutes.  The visitor still gets the old copy at once, and one background
+  request now renews it (`@xf_guest_cache_refresh`); the next visitor gets
+  the new page.
+  - A page that is not stored still meets the challenge: only an entry the
+    lookup found expired takes the new path (`$anubis_refresh_xf`).
+  - A bot can cause one render per stored page when it expires, where it
+    caused none before.  Two limits bound it: one renewal per page every 10
+    seconds (`anubis_refresh`), which also covers a page whose new answer is
+    not stored (403, 5xx), and 2 a second per address after 30
+    (`anubis_open`).  Over a limit the visitor gets the old copy.
+  - A link with a tracking parameter never renews: its answer is not stored.
+  - WordPress and Chevereto still work as before.
+  - `scripts/ci-guest-refresh-test.sh` runs the gate in a private nginx and
+    checks the renewal, the challenge, 30 visitors at once and PHP being
+    down.  It fails on 1.7.32.
+
 ### Local fork changes (December 16, 2026, 1.7.32)
 
 For ubuntu-setup-script 1.22.79.

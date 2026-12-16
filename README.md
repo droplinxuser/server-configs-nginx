@@ -111,8 +111,10 @@ or `--optimize anubis=on`)
   payment callbacks; WordPress feeds, sitemaps, embeds, `wc-api`; Chevereto
   oEmbed); robots.txt, favicon.ico and `/.well-known/` on every site.
 - An expired guest-cache entry is served as is (STALE) to a visitor without
-  a pass cookie instead of the challenge; pass holders, loopback and
-  crawlers refresh it.
+  a pass cookie instead of the challenge.  On XenForo (1.7.33) that visit
+  also renews it, with one background request: at most one per page every 10
+  seconds and 2 a second per address after a burst of 30.  On WordPress and
+  Chevereto only pass holders, loopback and crawlers renew it.
 - Limited instead, without a pass cookie: AJAX (`X-Requested-With`) and
   API routes (`/api/`, `/rest/vN/`, `/wp-json/`, `admin-ajax.php`,
   `wc-ajax`, CORS preflights) to 30 a minute after a burst of 60 per address

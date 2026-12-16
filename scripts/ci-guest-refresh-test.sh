@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# Runtime test of the Anubis gate's guest cache on XenForo (1.7.33): an expired
+# page is served at once and renewed by the same visit, while the challenge
+# and the stampede protection keep working.
+#
+# Starts a private nginx with this tree's own files (the gate enabled) below a
+# temporary directory, on one loopback port.  Two small Perl servers stand in
+# for PHP (each render is counted) and for Anubis.  Nothing outside the
+# temporary directory is read or written; no root, PHP or Anubis needed.
+#
+#   NGINX_BIN   the nginx to run (required; needs auth_request)
+#   TREE        the tree to test (default: this checkout)
+#   PORT        loopback port (default: a random one)
+set -Eeuo pipefail
+TREE=${TREE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+NGINX_BIN=${NGINX_BIN:?NGINX_BIN must name an nginx binary}
+PORT=${PORT:-$(( 20000 + RANDOM % 20000 ))}
+W=$(mktemp -d /tmp/guest-refresh.XXXXXX)
+PHP_PID="" ANUBIS_PID=""
+cleanup() {
+  [[ -s $W/run/nginx.pid ]] && kill -QUIT "$(cat "$W/run/nginx.pid")" 2>/dev/null
+  # shellcheck disable=SC2086 # empty when not started
+  kill $PHP_PID $ANUBIS_PID 2>/dev/null
+  sleep 0.5
+  rm -rf "${W:?}"
+}
+trap 'cleanup || true' EXIT
+P=0 F=0
+ok()  { P=$((P + 1)); printf 'PASS  %s\n' "$1"; }
+bad() { F=$((F + 1)); printf 'FAIL  %s   [%s]\n' "$1" "$2"; }
+is()  { if [[ $2 == "$3" ]]; then ok "$1"; else bad "$1" "got '$2', want '$3'"; fi; }
+
+# ---- the tree, with every absolute path below $W ----
+mkdir -p "$W"/{etc,home,logs,run/php,run/anubis,tmp,www}
+cp -R "$TREE"/{nginx.conf,mime.types,fastcgi.conf,fastcgi_params,h5bp,http.d,snippets} "$W/etc/"
+mkdir -p "$W"/etc/{conf.d,custom.d,h5bp/anubis/enabled}
+cp "$W"/etc/h5bp/anubis/available/*.conf "$W/etc/h5bp/anubis/enabled/"
+# A crawler range.  The name itself holds the "*" of the include: nginx before
+# the pinned release expands no pattern inside geo.
+printf '192.0.2.0/24 1;\n' > "$W/etc/h5bp/anubis/seo-bots*.geo"
+find "$W/etc" -name '*.conf' -exec perl -pi -e '
+  BEGIN { $w = shift @ARGV }
+  next if /^\s*#/;
+  s{/var/www/logs/nginx}{$w/logs}g; s{/etc/nginx}{$w/etc}g;
+  s{(?<![\w/])/home/}{$w/home/}g;   s{(?<=[\s:])/run/}{$w/run/}g;' "$W" {} +
+# What needs root or a production host's limits.
+perl -ni -e 'next if /^\s*(?:user|worker_priority|worker_rlimit_nofile|worker_cpu_affinity)\s/;
+  s/^(\s*worker_connections)\s.*/$1 1024;/; s/^worker_processes\s.*/worker_processes 2;/; print' "$W/etc/nginx.conf"
+# As root (CI) the workers would drop to "nobody", which cannot enter $W.
+if (( EUID == 0 )); then perl -pi -e 'print "user root;\n" if $. == 1' "$W/etc/nginx.conf"; fi
+{
+  for m in client_body:- proxy:http_proxy fastcgi:http_fastcgi uwsgi:http_uwsgi scgi:http_scgi; do
+    "$NGINX_BIN" -V 2>&1 | grep -q -- "--without-${m#*:}_module" || printf '%s_temp_path %s/tmp/%s;\n' "${m%%:*}" "$W" "${m%%:*}"
+  done
+  cat <<CONF
+server {
+    listen 127.0.0.1:$PORT;
+    server_name forum.example;
+    root $W/www;
+    # The visitor's address, so one machine can be many visitors.
+    set_real_ip_from 127.0.0.1;
+    real_ip_header X-Test-Addr;
+    location / { try_files \$uri /index.php?\$uri&\$args; }
+    include h5bp/php_xf.conf;
+}
+CONF
+} > "$W/etc/conf.d/forum.conf"
+: > "$W/www/index.php"; : > "$W/renders"
+
+# ---- PHP: FastCGI, one process per connection ----
+# Every render appends its URI to $W/renders.  /slow* takes a second; a page
+# listed in $W/forbidden answers 403.
+cat > "$W/php.pl" <<'PERL'
+use strict; use IO::Socket::UNIX; $SIG{CHLD} = 'IGNORE';
+my $w = shift; my $s = IO::Socket::UNIX->new(Local => "$w/run/php/php-fpm.sock", Listen => 128) or die $!;
+sub rd { my ($c, $n) = @_; my $b = ''; while (length $b < $n) { sysread($c, $b, $n - length $b, length $b) or return } $b }
+sub len { my $r = shift; my $l = ord substr $$r, 0, 1; if ($l < 128) { substr $$r, 0, 1, ''; return $l } unpack('N', substr $$r, 0, 4, '') & 0x7fffffff }
+while (1) {
+  my $c = $s->accept or next; my $pid = fork; next if $pid; close $s;
+  my ($params, %p) = ('');
+  while (defined(my $h = rd($c, 8))) {
+    my (undef, $type, undef, $n, $pad) = unpack 'CCnnC', $h;
+    my $d = $n + $pad ? rd($c, $n + $pad) : ''; $d = substr $d, 0, $n;
+    $params .= $d if $type == 4; last if $type == 5 && !$n;
+  }
+  while (length $params) { my $k = len(\$params); my $v = len(\$params); my $name = substr $params, 0, $k, ''; $p{$name} = substr $params, 0, $v, '' }
+  my $u = $p{REQUEST_URI}; (my $path = $u) =~ s/\?.*//;
+  open my $l, '>>', "$w/renders"; syswrite $l, "$u\n"; close $l;
+  sleep 1 if $path =~ m{^/slow};
+  my $no = 0; if (open my $f, '<', "$w/forbidden") { $no = grep { chomp; $_ eq $path } <$f> }
+  my $out = ($no ? "Status: 403 Forbidden\r\n" : '') . "Content-Type: text/html\r\n\r\n";
+  $out .= "<html>page $path built " . time . ".$$</html>\n" unless $p{REQUEST_METHOD} eq 'HEAD';
+  syswrite $c, pack('CCnnCC', 1, 6, 1, length $out, 0, 0) . $out . pack('CCnnCC', 1, 6, 1, 0, 0, 0) . pack('CCnnCCNN', 1, 3, 1, 8, 0, 0, 0, 0);
+  exit;
+}
+PERL
+# ---- Anubis: the pass "good" is valid, everything else gets the challenge ----
+cat > "$W/anubis.pl" <<'PERL'
+use strict; use IO::Socket::UNIX; $SIG{CHLD} = 'IGNORE';
+my $w = shift; my $s = IO::Socket::UNIX->new(Local => "$w/run/anubis/anubis.sock", Listen => 128) or die $!;
+while (1) {
+  my $c = $s->accept or next; my $pid = fork; next if $pid; close $s;
+  my $q = ''; while ($q !~ /\r\n\r\n/) { sysread($c, $q, 4096, length $q) or last }
+  my ($st, $b) = $q =~ m{^GET \S*/api/check} ? ($q =~ /uss_pass-auth=good\b/ ? ('200 OK', '') : ('401 Unauthorized', ''))
+                                            : ('429 Too Many Requests', '<html id="anubis_challenge"></html>');
+  syswrite $c, "HTTP/1.1 $st\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: " . length($b) . "\r\nConnection: close\r\n\r\n$b"; exit;
+}
+PERL
+start_php() { rm -f "$W/run/php/php-fpm.sock"; perl "$W/php.pl" "$W" & PHP_PID=$!; }
+start_php
+perl "$W/anubis.pl" "$W" & ANUBIS_PID=$!
+sleep 0.5
+# -e: the binary's compiled-in error log may not be writable here.
+"$NGINX_BIN" -e "$W/logs/start.log" -p "$W" -c "$W/etc/nginx.conf" 2> "$W/logs/stderr" \
+  || { cat "$W/logs/stderr" >&2; echo "nginx did not start" >&2; exit 1; }
+sleep 0.5
+
+# ---- helpers ----
+# req ADDR PATH [curl args...] -> "STATUS X-CACHE-STATUS"; body in $W/body
+req() {
+  local a=$1 p=$2; shift 2
+  curl -s --noproxy '*' --max-time 15 -H 'Host: forum.example' -H "X-Test-Addr: $a" -o "$W/body" \
+    -w '%{http_code} %header{x-cache-status}' "$@" "http://127.0.0.1:$PORT$p" || true
+}
+renders() { grep -cxF -- "$1" "$W/renders" || true; }
+built()   { sed -n 's/.* built \(.*\)<.*/\1/p' "$W/body"; }
+# warm PATH: stored by a trusted visitor (loopback)
+warm() { local i; for i in 1 2 3; do req 127.0.0.1 "$1" > /dev/null; done; }
+# expire PATH...: each entry of PATH expired two minutes ago (valid_sec, offset
+# 8 of the cache file header)
+expire() {
+  local p f
+  for p in "$@"; do
+    while IFS= read -r f; do
+      perl -e 'open my $h, "+<", $ARGV[0] or die; binmode $h; seek $h, 8, 0; print $h pack("q<", time - 120)' "$f"
+    done < <(grep -rlaF -- "|$p|" "$W/home/nginx_cache")
+  done
+}
+V=203.0.113
+CH='id="anubis_challenge"'
+
+# 1. What must not change: hits are free, unknown pages meet the challenge.
+warm /threads/a.1/
+n=$(renders /threads/a.1/)
+is "a stored page is a HIT for a visitor without a pass" "$(req $V.1 /threads/a.1/)" "200 HIT"
+is "the HIT rendered nothing" "$(renders /threads/a.1/)" "$n"
+c=$(req $V.1 /threads/new.2/)
+is "a page that is not stored gets the challenge" "${c%% *}:$(grep -c "$CH" "$W/body"):$(renders /threads/new.2/)" "429:1:0"
+c=$(req $V.1 /threads/a.1/ -H 'Cookie: xf_session=x')
+is "a session cookie without a pass gets the challenge" "${c%% *}:$(grep -c "$CH" "$W/body")" "429:1"
+
+# 2. The fault: an expired page, visitors without a pass only.
+req $V.1 /threads/a.1/ > /dev/null; old=$(built); n=$(renders /threads/a.1/)
+expire /threads/a.1/
+c=$(req $V.2 /threads/a.1/)
+is "an expired page is served at once (STALE)" "$c $(built)" "200 STALE $old"
+sleep 0.5
+c=$(req $V.3 /threads/a.1/)
+is "the next visitor gets the renewed page" "$c $([[ $(built) != "$old" ]] && echo new || echo old)" "200 HIT new"
+is "the renewal was one render" "$(( $(renders /threads/a.1/) - n ))" 1
+
+# 3. Stampede: 30 visitors at once on an expired page that takes a second.
+warm /slow/b.1/; n=$(renders /slow/b.1/); expire /slow/b.1/
+pids=()
+for i in $(seq 1 30); do
+  curl -s --noproxy '*' --max-time 15 -H 'Host: forum.example' -H "X-Test-Addr: $V.$((100 + i))" -o /dev/null \
+    -w '%{http_code} %header{x-cache-status} %{time_starttransfer}\n' "http://127.0.0.1:$PORT/slow/b.1/" > "$W/par.$i" & pids+=($!)
+done
+wait "${pids[@]}" || true
+is "30 visitors at once all get the old copy without waiting" \
+  "$(cat "$W"/par.* | awk '$1 == 200 && $2 == "STALE" && $3 < 0.9' | wc -l | tr -d ' ')" 30
+sleep 1.5
+is "they caused one render" "$(( $(renders /slow/b.1/) - n ))" 1
+is "and the page is fresh afterwards" "$(req $V.4 /slow/b.1/)" "200 HIT"
+
+# 4. Requests whose answer is never stored cannot be used to reach PHP.
+warm /threads/c.1/; expire /threads/c.1/; : > "$W/renders"
+for i in 1 2 3 4 5; do c=$(req $V.5 "/threads/c.1/?utm_source=x$i"); done
+sleep 0.5
+is "a tracking link on an expired page: the old copy, no render" "$c:$(wc -l < "$W/renders" | tr -d ' ')" "200 STALE:0"
+warm /threads/d.1/; expire /threads/d.1/; echo /threads/d.1/ > "$W/forbidden"; : > "$W/renders"
+for i in $(seq 1 12); do c=$(req "$V.$((10 + i))" /threads/d.1/); sleep 0.1; done
+is "a page that now answers 403 is rendered once per 10 s, not per visit" "$c:$(renders /threads/d.1/)" "200 STALE:1"
+: > "$W/forbidden"
+
+# 5. One address walking 80 expired pages: the old copies, about 30 renders.
+paths=(); for i in $(seq 1 80); do paths+=("/threads/walk.$i/"); done
+for p in "${paths[@]}"; do warm "$p"; done
+expire "${paths[@]}"; : > "$W/renders"; st=""
+for p in "${paths[@]}"; do st+="$(req $V.60 "$p")|"; done
+sleep 1
+n=$(wc -l < "$W/renders" | tr -d ' ')
+is "80 expired pages to one address: never the challenge" "$(tr '|' '\n' <<<"$st" | grep -c '^200 STALE$')" 80
+if (( n >= 25 && n <= 45 )); then ok "they caused $n renders (limit: 30, then 2 a second)"; else bad "renders by one address" "$n"; fi
+
+# 6. Pass holders and a stored full body after a HEAD.
+warm /threads/e.1/; expire /threads/e.1/
+is "a pass holder on an expired page" "$(req $V.70 /threads/e.1/ -H 'Cookie: uss_pass-auth=good')" "200 STALE"
+sleep 0.5; is "renews it too" "$(req $V.71 /threads/e.1/)" "200 HIT"
+c=$(req $V.72 /threads/new.3/ -H 'Cookie: uss_pass-auth=forged')
+is "a forged pass gets the challenge" "${c%% *}:$(renders /threads/new.3/)" "429:0"
+warm /threads/f.1/; expire /threads/f.1/
+req $V.73 /threads/f.1/ -I > /dev/null; sleep 0.5
+is "a HEAD renews the whole page" "$(req $V.74 /threads/f.1/) $(grep -c '</html>' "$W/body")" "200 HIT 1"
+
+# 7. PHP down: the old copy, no error.
+warm /threads/g.1/; expire /threads/g.1/
+kill "$PHP_PID"; wait "$PHP_PID" 2>/dev/null || true; rm -f "$W/run/php/php-fpm.sock"
+is "PHP down: the old copy" "$(req $V.80 /threads/g.1/)" "200 STALE"
+is "PHP down: again" "$(req $V.81 /threads/g.1/)" "200 STALE"
+
+echo; echo "TOTAL pass=$P fail=$F"
+(( F == 0 ))

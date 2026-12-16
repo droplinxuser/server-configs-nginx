@@ -307,9 +307,9 @@ else
     | grep -vE '^$|^fastcgi_pass |^fastcgi_cache_(lock|background_update|use_stale|min_uses) '; }
   want=$(sed -n '/^location @xf_guest_cache {/,/^}/p' "$x" | sed '1d;$d' | xf_cache_dirs)
   [[ -n $want ]] || bad "$x: no location @xf_guest_cache"
-  for loc in xf_guest_cache_lookup xf_guest_cache_stale xf_guest_cache_limited anubis_gate_xf_cache anubis_open_xf_cache; do
+  for loc in xf_guest_cache_lookup xf_guest_cache_stale xf_guest_cache_limited xf_guest_cache_refresh anubis_gate_xf_cache anubis_open_xf_cache; do
     got=$(sed -n "/^location @${loc} {/,/^}/p" "$ax" | sed '1d;$d' | xf_cache_dirs \
-      | grep -vE '^(if |fastcgi_next_upstream |error_log |recursive_error_pages |error_page |limit_req |limit_req_status |auth_request )')
+      | grep -vE '^(if |fastcgi_next_upstream |error_log |recursive_error_pages |error_page |limit_req |limit_req_status |limit_req_log_level |auth_request )')
     [[ -n $got ]] || { bad "$ax: no location @${loc}"; continue; }
     diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2 \
       || bad "$ax: @${loc} differs from @xf_guest_cache in $x (copy the change over)"
@@ -344,6 +344,21 @@ else
     sed -n "/^location @${loc} {/,/^}/p" h5bp/anubis/available/*server.conf | grep -qxF '    fastcgi_pass anubis_cache_only;' \
       || bad "h5bp/anubis: @${loc} must never reach PHP (fastcgi_pass anubis_cache_only)"
   done
+  # 1.7.33: an expired XenForo page is renewed by the visitor who gets the old
+  # copy, only when the lookup found an entry, and behind both limits.
+  rf=$(sed -n '/^location @xf_guest_cache_refresh {/,/^}/p' "$ax")
+  for d in 'fastcgi_pass local_php;' 'fastcgi_cache_background_update on;' \
+           'fastcgi_cache_use_stale error timeout invalid_header updating http_503;' \
+           'limit_req zone=anubis_open burst=30 nodelay;' 'limit_req zone=anubis_refresh;' \
+           'limit_req_status 440;' 'error_page 440 = @xf_guest_cache_stale;'; do
+    grep -qxF "    $d" <<<"$rf" || bad "$ax: @xf_guest_cache_refresh needs '$d'"
+  done
+  sed -n '/^location @xf_guest_cache_limited {/,/^}/p' "$ax" | grep -oE '^    if \(\$[a-z_]+\)' | tr -d ' \n' \
+    | grep -qxF 'if($anubis_pass_gate_xf)if($anubis_refresh_xf)if($anubis_challenge_xf)' \
+    || bad "$ax: @xf_guest_cache_limited must test the pass, then the refresh, then the challenge"
+  sed -n '/ \$anubis_refresh_xf {/,/^}/p' h5bp/anubis/available/http.conf | grep -E '[[:space:]]1;$' | tr -s ' ' \
+    | grep -qxF ' "1:0:EXPIRED" 1;' \
+    || bad 'h5bp/anubis/available/http.conf: $anubis_refresh_xf must be 1 only for "1:0:EXPIRED"'
   # Every status a counter raises is mapped at the server level, and every
   # counter is included where it belongs (and never in wp-cron.php).
   for pl in h5bp/anubis/available/*_page_limit.conf; do

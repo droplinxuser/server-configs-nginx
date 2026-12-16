@@ -82,6 +82,13 @@ jobs:
           bin=$(cat "$RUNNER_TEMP/nginx-ci/nginx-bin.path")
           sudo CI=true NGINX_BIN="$bin" bash scripts/ci-config-test.sh
 
+      # Runs the gate's guest cache for real: expired pages are renewed, and
+      # unknown pages still meet the challenge.
+      - name: Guest-cache refresh test (Anubis gate on, XenForo)
+        run: |
+          bin=$(sudo cat "$RUNNER_TEMP/nginx-ci/nginx-bin.path")
+          sudo NGINX_BIN="$bin" bash scripts/ci-guest-refresh-test.sh
+
   lint:
     name: ShellCheck and addresses
     runs-on: ubuntu-latest
