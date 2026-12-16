@@ -284,6 +284,12 @@ grep -q 'limit_req zone=uss_acc_rt_addr ' h5bp/location/xf_uss_token.conf \
 
 
 # 6. Anubis: the gate's cache locations track @xf_guest_cache.
+# 1.7.31: the pass cookie follows the address family, and Anubis is told by
+# nginx, never by the client.
+grep -qx 'proxy_set_header X-Pass-Family $anubis_pass_family;' h5bp/anubis/proxy.conf \
+  || bad 'h5bp/anubis/proxy.conf must set X-Pass-Family from $anubis_pass_family'
+sed -n '/^map $anubis_pass_family $anubis_pass_cookie {/,/^}/p' h5bp/anubis/available/http.conf | grep -qE '^    6 +\$anubis_pass_v6;$' \
+  || bad 'h5bp/anubis/available/http.conf: an IPv6 client'"'"'s pass must come from $anubis_pass_v6'
 ax=h5bp/anubis/available/xf_server.conf
 if [[ ! -f $ax ]]; then
   bad "$ax is missing"

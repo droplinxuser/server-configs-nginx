@@ -1,3 +1,16 @@
+### Local fork changes (December 16, 2026, 1.7.31)
+
+For ubuntu-setup-script 1.22.77.
+
+* **Anubis: a pass per address family.**  The pass is bound to the client
+  address, and a browser with both IPv4 and IPv6 changes between them with
+  every new connection.  With one cookie each change was a new challenge
+  whose pass replaced the other address's.  An IPv6 client's pass is now
+  `uss_pass-auth6` (`$anubis_pass_family`, sent to Anubis as
+  `X-Pass-Family`, which a client cannot set).  Without one, an IPv6
+  client's `uss_pass-auth` is read as before, so the tree also works with
+  an Anubis that does not know the header.
+
 ### Local fork changes (December 16, 2026, 1.7.30)
 
 For ubuntu-setup-script 1.22.76.

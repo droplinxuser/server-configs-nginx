@@ -99,7 +99,8 @@ or `--optimize anubis=on`)
 - The first uncached PHP page of a visitor without a pass cookie gets the
   proof-of-work page (`429`) at once (1.7.20; no per-minute counter).
   Solving it sets the signed
-  `uss_pass-auth` cookie (7 days, bound to the address or IPv6 /64), checked
+  `uss_pass-auth` cookie (IPv6: `uss_pass-auth6`, 1.7.31; 7 days, bound to the
+  address or IPv6 /64), checked
   by `auth_request`; a valid verdict is cached 5 minutes (`anubis_pass`,
   `/home/anubis_cache`).
 - Never challenged: guest-cache hits, static files, WebSockets, `/job.php`,
