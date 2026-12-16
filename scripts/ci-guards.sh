@@ -245,11 +245,17 @@ grep -qF '(?-i:\.(?!php$)[Pp][Hh][Pp]$)' h5bp/location/security_xf.conf \
 # XenForo's private trees are denied at any depth (subdirectory boards, 1.7.15).
 grep -qF '/src/(?:XF|addons|vendor)/.*\.[^/]+$|/internal_data/.*\.[^/]+$|' h5bp/location/security_xf.conf \
   || bad "h5bp/location/security_xf.conf: src/ and internal_data/ files below the root must be denied"
-# GET searches run a query: rate-limited in their own zone (1.7.15).
-grep -q 'limit_req_zone \$limit_req_login_key zone=limit_req_search:' http.d/limit_req.conf \
+# GET searches run a query: rate-limited in their own zone (1.7.15), keyed on
+# the route in every URL form and applied in the one uncached handler; the
+# guest cache never takes them, or they would skip it (1.7.30).
+grep -q 'limit_req_zone \$xf_search_key zone=limit_req_search:' http.d/limit_req.conf \
   || bad "http.d/limit_req.conf: limit_req_search zone missing"
-[[ $(grep -c 'limit_req zone=limit_req_search burst=10 nodelay;' h5bp/xf2.conf) -eq 3 ]] \
-  || bad "h5bp/xf2.conf: /search/search, /search/member and /search/N/older must use limit_req_search"
+grep -qx 'limit_req zone=limit_req_search burst=10 nodelay;' h5bp/php_xf_handler.conf \
+  || bad "h5bp/php_xf_handler.conf: limit_req_search is missing"
+[[ $(grep -oF 'search/(?:search|member|[0-9]+/older)' http.d/fastcgi_cache.conf | wc -l) -eq 2 ]] \
+  || bad "http.d/fastcgi_cache.conf: \$xf_nocache_uri must list the search routes in both URL forms"
+grep -qF '%5f|%2e|%20)(?:x|%[57]8)' http.d/fastcgi_cache.conf \
+  || bad "http.d/fastcgi_cache.conf: \$xf_nocache_uri must match every spelling of _xfRoute"
 # SVG served as a file carries the sandbox policy (1.7.11).
 for f in h5bp/location/xf_static_assets.conf conf.d/templates/sample_chev.conf; do
   grep -q 'include h5bp/security/svg-sandbox.conf;' "$f" \
@@ -335,6 +341,9 @@ else
     awk '/_anubis_cacheable\) / { c = NR } /^if \(\$anubis_challenge_/ { g = NR } END { exit !(c == 0 || c < g) }' "$pl" || bad "$pl: the cache lookup test must come before the challenge"
     grep -qx 'limit_req zone=anubis_aux burst=60 nodelay;' "$pl" || bad "$pl: limit_req zone=anubis_aux is missing"
     grep -qx 'limit_req zone=anubis_post burst=200 nodelay;' "$pl" || bad "$pl: limit_req zone=anubis_post is missing"
+    if [[ $pl == */xf_page_limit.conf ]]; then
+      grep -qx 'limit_req zone=anubis_res burst=600 nodelay;' "$pl" || bad "$pl: limit_req zone=anubis_res is missing (attachments and feeds skip the challenge)"
+    fi
     [[ $pl == */xf_page_limit.conf ]] && continue
     for st in $(sed -e 's/#.*//' "$pl" | grep -oE 'return 4[0-9][0-9];|limit_req_status 4[0-9][0-9];' | grep -oE '4[0-9][0-9]' | grep -v '^404$' | sort -u); do
       grep -qE "^error_page $st = @" "$as" || bad "$as: no server-level error_page for $st ($pl)"

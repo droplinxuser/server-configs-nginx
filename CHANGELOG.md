@@ -1,3 +1,31 @@
+### Local fork changes (December 16, 2026, 1.7.30)
+
+For ubuntu-setup-script 1.22.76.
+
+* **The search limit covers every form of the address.**  XenForo reads the
+  same route from `/search/search`, `/index.php?search/search&...`,
+  `/?search/search&...` and `?_xfRoute=search/search`, but only the first
+  was limited, so a client could run unlimited searches by changing the
+  spelling.  The zone's key now names the search (`$xf_search_key`) and
+  `h5bp/php_xf_handler.conf` applies it; the three prefix locations in
+  `h5bp/xf2.conf` are gone.  Same 20 a minute after a burst of 10.
+  Searches that run a query are no longer guest-cached (a one-minute
+  redirect), or they would reach PHP past the limit.
+* **An escaped `_xfRoute` is never cached.**  1.7.26 kept `?_xfRoute=` pages
+  out of the guest cache, but only in that spelling; `%5FxfRoute=` and the
+  other forms PHP reads as the same name were still stored, with their
+  cookies removed.
+* **Anubis: attachments and feeds have a limit.**  They skip the challenge,
+  because an image or a feed reader cannot solve one, and nothing counted
+  them.  Each address now gets 10 a second after a burst of 600
+  (`anubis_res`), then the challenge.  Only numbered attachments
+  (`/attachments/name.123/`) are exempt, no longer every path below
+  `/attachments/`.
+* **`scripts/cloudflare.sh` refuses an implausibly wide range.**  An entry
+  under `/10` (IPv4) or `/20` (IPv6) drops the whole download and keeps the
+  current list; `0.0.0.0/0` used to pass, and would have let any client
+  choose the address nginx logs and limits.
+
 ### Local fork changes (December 16, 2026, 1.7.29)
 
 For ubuntu-setup-script 1.22.75.

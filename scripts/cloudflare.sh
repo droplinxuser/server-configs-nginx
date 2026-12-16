@@ -23,8 +23,10 @@
 # list (CF_MIN_V4 / CF_MIN_V6 ranges at least; Cloudflare publishes about 15
 # and 7): a truncated download would otherwise shrink the trusted set, and
 # visitors from the missing ranges would be logged and rate-limited under a
-# Cloudflare address.  The new files are checked with nginx -t before nginx
-# is reloaded; on failure the previous files are put back.
+# Cloudflare address.  A range wider than any Cloudflare announces (a
+# prefix under /10 or /20) refuses the whole list: trusting 0.0.0.0/0 would
+# let every client choose its own address.  The new files are checked with
+# nginx -t before nginx is reloaded; on failure the previous files are put back.
 #
 # The environment overrides below exist for tests; cron sets none of them.
 set -Eeuo pipefail
@@ -50,16 +52,22 @@ BACKUP_RANGES=""
 trap 'rm -f "$TMP_FILE" "$TMP_RANGES" ${BACKUP_FILE:+"$BACKUP_FILE"} ${BACKUP_RANGES:+"$BACKUP_RANGES"}' EXIT
 
 # fetch_ranges URL 4|6 MIN: the set_real_ip_from lines of one family; fails
-# when fewer than MIN ranges of that family validate.
+# when fewer than MIN ranges of that family validate, or one is too wide.
 fetch_ranges() {
   local url=$1 fam=$2 min=$3 body
   body=$(curl -fsSL --proto '=https' --tlsv1.2 \
     --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2 "$url") || return 1
   [[ -n $body ]] || return 1
   printf '%s\n' "$body" | tr -d '\r' | awk -v fam="$fam" -v min="$min" '
+    { n = split($0, cidr, "/") }
+    n == 2 && cidr[2] ~ /^[0-9]+$/ && (cidr[2] + 0 < (fam == 4 ? 10 : 20) || cidr[2] + 0 > (fam == 4 ? 32 : 128)) {
+      printf "ERROR: %s in the Cloudflare IPv%s list is not a plausible range; list refused\n", $0, fam > "/dev/stderr"
+      bad = 1; exit 1
+    }
     fam == 4 && /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/ { print "set_real_ip_from " $0 ";"; count++; next }
     fam == 6 && index($0, ":") && /^[0-9a-fA-F:]+\/[0-9]+$/ { print "set_real_ip_from " $0 ";"; count++; next }
     END {
+      if (bad) exit 1
       if (count < min) {
         printf "ERROR: %d IPv%s range(s) from the Cloudflare list, expected at least %d\n", count, fam, min > "/dev/stderr"
         exit 1

@@ -69,9 +69,10 @@ Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
   of 10.
 - Health-endpoint limiter (`limit_req_health`, `h5bp/setup-health`):
   `/setup-health.php`, 60 a minute after a burst of 30.
-- GET-search limiter (`limit_req_search` in `h5bp/xf2.conf`): XenForo
-  searches sent as GET (`/search/search?keywords=...`, `/search/member`,
-  `/search/N/older`), same rate, own bucket. Result pages (`/search/N/`)
+- GET-search limiter (`limit_req_search` in `h5bp/php_xf_handler.conf`):
+  XenForo searches sent as GET (`/search/search?keywords=...`,
+  `/search/member`, `/search/N/older`, and the same routes as
+  `index.php?search/search&...` or `_xfRoute=`), same rate, own bucket. Result pages (`/search/N/`)
   and other GETs are never limited.
 - No generic per-IP limits and no `limit_conn`. The opt-in
   `h5bp/location/xf_uss_token.conf` (USS Accelerator token route) is not
