@@ -1,3 +1,14 @@
+### Local fork changes (December 16, 2026, 1.7.32)
+
+For ubuntu-setup-script 1.22.79.
+
+* **`Cross-Origin-Opener-Policy: same-origin-allow-popups`.**  With
+  `same-origin` the browser cut the connection between a page and any window
+  it opened on another site, so a payment or "Sign in with" window could not
+  report back.  A site that opens ours is still isolated from it.
+  `Cross-Origin-Resource-Policy` stays `same-origin`: the new value does not
+  exist there, and a browser ignores the whole header when it sees it.
+
 ### Local fork changes (December 16, 2026, 1.7.31)
 
 For ubuntu-setup-script 1.22.77.
