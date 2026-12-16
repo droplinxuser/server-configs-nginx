@@ -283,6 +283,10 @@ grep -q 'limit_req zone=uss_acc_rt_addr ' h5bp/location/xf_uss_token.conf \
   || bad "h5bp/location/xf_uss_token.conf: limit_req zone=uss_acc_rt_addr (the session cookie is the client's choice)"
 
 
+# 1.7.35: the site itself may record voice messages; other sites' frames may not.
+pp_map=$(sed -n '/ \$permissions_policy {/,/^  }/p' nginx.conf)
+[[ $(grep -c ',microphone=(self),' <<<"$pp_map") == 4 && $(grep -o 'microphone=' <<<"$pp_map" | wc -l) -eq 4 ]] \
+  || bad 'nginx.conf: $permissions_policy must allow microphone=(self) for every document type'
 # 1.7.32: popups keep their opener; the value is invalid for CORP, where a
 # browser would drop the whole header.
 coop_map=$(sed -n '/ \$coop_policy {/,/^  }/p' nginx.conf)

@@ -1,3 +1,17 @@
+### Local fork changes (December 16, 2026, 1.7.35)
+
+For ubuntu-setup-script 1.22.82.
+
+* **Voice messages can be recorded.**  `Permissions-Policy` sent
+  `microphone=()`, so the browser refused the microphone before asking the
+  visitor and a recorder could not start.  It is now `microphone=(self)`:
+  the site's own pages may ask, the visitor still has to agree, and frames
+  of other sites stay denied.  The camera stays off.
+* **CI:** `ci-guest-refresh-test.sh` failed about one run in ten.  In a burst
+  on an expired page, the one visit allowed to renew it can find the entry
+  marked as updating; the page is then renewed 10 seconds later.  The test
+  now allows for that.
+
 ### Local fork changes (December 16, 2026, 1.7.34)
 
 For ubuntu-setup-script 1.22.81.
