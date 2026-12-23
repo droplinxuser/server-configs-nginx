@@ -21,8 +21,8 @@
 #     variable and limit_req zone in the http context is defined once (a
 #     duplicate fails nginx -t); upstream xf_centrifugo is loopback 8000 and
 #     only h5bp/location/xf_centrifugo.conf proxies to it, from the exact
-#     location /connection/websocket, with no URI and no proxy_set_header
-#     of its own; no other /connection location and nothing proxies to
+#     locations /connection/websocket (GET) and /connection/http_stream
+#     (POST), with no URI and no proxy_set_header of its own; no other /connection location and nothing proxies to
 #     loopback 8000/8001 (Centrifugo's API is never public);
 #     h5bp/proxy_ws_lean.conf matches h5bp/proxy_ws.conf except its 8k
 #     tunnel buffer; h5bp/location/xf_uss_token.conf is not included by
@@ -160,6 +160,12 @@ else
   body=$(sed -e 's/#.*//' "$l")
   grep -qE '^[[:space:]]*location[[:space:]]+=[[:space:]]+/connection/websocket[[:space:]]*\{' <<<"$body" \
     || bad "$l: needs the exact 'location = /connection/websocket'"
+  # HTTP streaming: POST only, its request body capped.
+  st=$(sed -nE '/^[[:space:]]*location[[:space:]]+=[[:space:]]+\/connection\/http_stream[[:space:]]*\{/,/^\}/p' <<<"$body")
+  if ! grep -qE '^[[:space:]]*limit_except[[:space:]]+POST[[:space:]]*\{[[:space:]]*deny all;[[:space:]]*\}' <<<"$st" \
+    || ! grep -qE '^[[:space:]]*client_max_body_size[[:space:]]+16k;' <<<"$st"; then
+    bad "$l: needs the exact 'location = /connection/http_stream', POST only, client_max_body_size 16k"
+  fi
   if grep -nE '(^|[;{[:space:]])(proxy_set_header|more_set_input_headers)[[:space:]]' <<<"$body"; then
     bad "$l: proxy_set_header in the location (h5bp/proxy_ws_lean.conf sets the headers; a duplicate Host breaks the handshake)"
   fi
@@ -170,13 +176,13 @@ for f in "${files[@]}"; do
   [[ $f == *.conf || $f == *_conf ]] || continue
   [[ -f $f ]] || continue
   body=$(sed -e 's/#.*//' "$f")
-  # Any location naming /connection other than the exact WebSocket one
+  # Any location naming /connection other than the two exact ones
   # (a prefix would expose /connection/sse, uni_* and emulation).
   if grep -nE '^[[:space:]]*location[[:space:]].*/connection' <<<"$body" \
-    | grep -vE ':[[:space:]]*location[[:space:]]+=[[:space:]]+/connection/websocket[[:space:]]*\{'; then
-    bad "$f: a /connection location other than 'location = /connection/websocket'"
+    | grep -vE ':[[:space:]]*location[[:space:]]+=[[:space:]]+/connection/(websocket|http_stream)[[:space:]]*\{'; then
+    bad "$f: a /connection location other than 'location = /connection/websocket' and '/connection/http_stream'"
   fi
-  # Only the WebSocket location may reach Centrifugo, without a URI part
+  # Only these two locations may reach Centrifugo, without a URI part
   # (proxy_pass http://xf_centrifugo/api would publish the API).
   if grep -qE 'proxy_pass[[:space:]]+https?://xf_centrifugo' <<<"$body"; then
     if [[ $f != "$l" ]] || grep -nE 'proxy_pass[[:space:]]+https?://xf_centrifugo' <<<"$body" \

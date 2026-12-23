@@ -150,8 +150,8 @@ or `--optimize anubis=on`)
 
 **Centrifugo** (USS Accelerator realtime, `setup.sh --centrifugo`)
 - `upstream xf_centrifugo` (loopback 8000) in `http.d/xf_centrifugo.conf`
-  and one location, `h5bp/location/xf_centrifugo.conf`
-  (`/connection/websocket`, GET only), proxied with `h5bp/proxy_ws_lean.conf`
+  and `h5bp/location/xf_centrifugo.conf` (`/connection/websocket`, GET only,
+  and `/connection/http_stream`, POST only), proxied with `h5bp/proxy_ws_lean.conf`
   (8k tunnel buffers). The HTTP API is never proxied.
 
 **Templates and deploy**

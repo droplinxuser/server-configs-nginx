@@ -1,3 +1,13 @@
+### Local fork changes (December 23, 2026, 1.7.36)
+
+For ubuntu-setup-script 1.22.88.
+
+* **Centrifugo: `/connection/http_stream` is proxied too**, POST only, with a
+  16 KB body.  USS Accelerator 1.23.11 and newer asks there once per page for
+  the online numbers, so they no longer wait for the WebSocket.  Everything
+  else under `/connection/` and the API stay unreachable from outside.
+  `scripts/ci-guards.sh` checks both locations.
+
 ### Local fork changes (December 16, 2026, 1.7.35)
 
 For ubuntu-setup-script 1.22.82.
