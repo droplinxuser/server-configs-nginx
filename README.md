@@ -29,6 +29,7 @@ Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
   shipped: those modules are not built.
 - Brotli is compiled in statically (filter module only). setup.sh renders
   `http.d/brotli_conf` to `http.d/brotli.conf`; there is no `load_module`.
+  It also writes `snippets/brotli_css.conf`, a higher level for `/css.php` only.
 - Compression is on the fly only: no `gzip_static` or `brotli_static` (CI
   refuses one). The `pre-compressed_content_*` snippets are empty so old
   includes still load.

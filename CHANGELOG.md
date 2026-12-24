@@ -1,3 +1,12 @@
+### Local fork changes (December 24, 2026, 1.7.37)
+
+For ubuntu-setup-script 1.22.89.
+
+* **Style sheets (`/css.php`) may have a compression level of their own**:
+  the location reads `snippets/brotli_css*.conf`, which setup.sh writes with
+  Brotli level 5.  It applies to a sheet nginx compresses itself, not to a
+  ready gzip copy.  Pages stay at level 1.  Without the file nothing changes.
+
 ### Local fork changes (December 23, 2026, 1.7.36)
 
 For ubuntu-setup-script 1.22.88.

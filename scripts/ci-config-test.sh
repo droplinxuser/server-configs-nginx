@@ -120,6 +120,9 @@ if grep -qE -- '--add-dynamic-module=[^ ]*ngx_brotli' <<<"$build_args"; then
 fi
 if grep -qE -- '--add-module=[^ ]*ngx_brotli' <<<"$build_args"; then
   cp "$PREFIX"/http.d/brotli_conf "$PREFIX"/http.d/brotli.conf
+  # setup.sh 1.22.89 and newer: the level of /css.php (h5bp/xf2.conf)
+  mkdir -p "$PREFIX"/snippets
+  echo 'brotli_comp_level 5;' > "$PREFIX"/snippets/brotli_css.conf
 else
   die "the binary has no static ngx_brotli (--add-module); the shipped build always has it"
 fi
