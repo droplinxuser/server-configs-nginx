@@ -1,3 +1,16 @@
+### Local fork changes (December 25, 2026, 1.7.38)
+
+For ubuntu-setup-script 1.22.91.
+
+* **Centrifugo: a request with the wrong method no longer fills the error
+  log.**  `/connection/websocket` takes only GET and `/connection/http_stream`
+  only POST.  `limit_except` with `deny all` refused anything else with a 403
+  and logged "access forbidden by rule" at error level, for example each time
+  something on a visitor's side opened the address again with GET.  Both
+  locations now answer 405 with `return`, which logs nothing.  What they
+  accept is unchanged.  These answers no longer count towards the limit of 20
+  refused requests (403) a minute.  `scripts/ci-guards.sh` checks both.
+
 ### Local fork changes (December 24, 2026, 1.7.37)
 
 For ubuntu-setup-script 1.22.89.

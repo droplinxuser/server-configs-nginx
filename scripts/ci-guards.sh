@@ -160,9 +160,14 @@ else
   body=$(sed -e 's/#.*//' "$l")
   grep -qE '^[[:space:]]*location[[:space:]]+=[[:space:]]+/connection/websocket[[:space:]]*\{' <<<"$body" \
     || bad "$l: needs the exact 'location = /connection/websocket'"
+  # Each location answers one method; any other gets a 405 that logs nothing
+  # (limit_except with deny all logs an error for each such request).
+  ws=$(sed -nE '/^[[:space:]]*location[[:space:]]+=[[:space:]]+\/connection\/websocket[[:space:]]*\{/,/^\}/p' <<<"$body")
+  grep -qE '^[[:space:]]*if[[:space:]]+\(\$request_method != GET\)[[:space:]]*\{[[:space:]]*return 405;[[:space:]]*\}' <<<"$ws" \
+    || bad "$l: 'location = /connection/websocket' must be GET only, with 'return 405'"
   # HTTP streaming: POST only, its request body capped.
   st=$(sed -nE '/^[[:space:]]*location[[:space:]]+=[[:space:]]+\/connection\/http_stream[[:space:]]*\{/,/^\}/p' <<<"$body")
-  if ! grep -qE '^[[:space:]]*limit_except[[:space:]]+POST[[:space:]]*\{[[:space:]]*deny all;[[:space:]]*\}' <<<"$st" \
+  if ! grep -qE '^[[:space:]]*if[[:space:]]+\(\$request_method != POST\)[[:space:]]*\{[[:space:]]*return 405;[[:space:]]*\}' <<<"$st" \
     || ! grep -qE '^[[:space:]]*client_max_body_size[[:space:]]+16k;' <<<"$st"; then
     bad "$l: needs the exact 'location = /connection/http_stream', POST only, client_max_body_size 16k"
   fi
