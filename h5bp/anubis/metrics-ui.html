@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Bot Check monitor</title>
 <!--
-  Anubis monitor (server-configs-nginx 1.7.24; every metric and the shared palette since 1.7.26).  `location =
+  Anubis monitor (server-configs-nginx 1.7.24; every metric and the shared palette since 1.7.26, uptimes and lasting totals 1.7.39).  `location =
   /setup-anubis-metrics` (h5bp/anubis/locations.conf) serves this file
   behind basic auth; the script reads Anubis's counters from
   /setup-anubis-metrics/data (same login) and draws them.  Nothing is
@@ -18,20 +18,18 @@
   script (it would not run under this CSP).
 -->
 <style>
-/* One palette with the challenge page and nginx's error pages (1.7.27), after
-   Facebook's: blue #1877F2 (dark #2D88FF), green #42B72A, grey #F0F2F5,
-   text #1C1E21 / #65676B; dark #18191A / #242526.  Amber marks warnings only. */
+/* One palette with the challenge page and nginx's error pages (1.7.39), the
+   forum's own: slate blue #3B5272 (dark #8FB0DC) on #F3F5F7 cards over a
+   #CED4D9 page (dark #222426 over #181A1B).  Amber marks warnings only. */
 :root {
-  --bg: #F0F2F5; --fg: #1C1E21; --muted: #65676B; --card: #FFFFFF; --border: #DADDE1;
-  --soft: #E4E6EB; --grid: #E4E6EB; --accent: #1877F2; --accent-a: rgba(24,119,242,.20);
-  --second: #42B72A; --second-a: rgba(66,183,42,.20); --amber: #b45309; --ok: #65676B;
-  --tip: #FFFFFF; --ring: rgba(24,119,242,.40);
+  --bg: #CED4D9; --fg: #212B36; --muted: #37424E; --card: #F3F5F7; --border: #D5DADF;
+  --soft: #DDE1E6; --grid: #D5DADF; --accent: #3B5272; --accent-a: rgba(59,82,114,.14);
+  --second: #4A946F; --amber: #A34A08; --ring: rgba(59,82,114,.5);
 }
 :root[data-theme="dark"] {
-  --bg: #18191A; --fg: #E4E6EB; --muted: #B0B3B8; --card: #242526; --border: #3E4042;
-  --soft: #3A3B3C; --grid: #3E4042; --accent: #2D88FF; --accent-a: rgba(45,136,255,.28);
-  --second: #45BD62; --second-a: rgba(69,189,98,.24); --amber: #f59e0b; --ok: #B0B3B8;
-  --tip: #242526; --ring: rgba(45,136,255,.45);
+  --bg: #181A1B; --fg: #C6CBD2; --muted: #B3B7BD; --card: #222426; --border: #36383A;
+  --soft: #36383A; --grid: #36383A; --accent: #8FB0DC; --accent-a: rgba(143,176,220,.16);
+  --second: #5FA883; --amber: #D9A24A; --ring: rgba(143,176,220,.5);
 }
 * { box-sizing: border-box; }
 html { background: var(--bg); }
@@ -46,21 +44,21 @@ nav { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(-
 .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -.01em; margin-right: auto; }
 .logo svg { width: 24px; height: 24px; }
 .pill {
-  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;
+  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
   border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--muted); background: var(--card);
 }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-.dot.on { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-a); }
+.dot.on { background: var(--accent); }
 .dot.err { background: var(--amber); }
 select, button.icon {
   height: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--card);
   color: var(--fg); font: inherit; font-size: 13px; padding: 0 10px; cursor: pointer;
 }
-button.icon { width: 32px; padding: 0; display: grid; place-items: center; }
+button.icon { flex: none; width: 32px; padding: 0; display: grid; place-items: center; }
 button.icon svg { width: 16px; height: 16px; }
 select:focus-visible, button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-main { padding: 22px 0 48px; }
-.head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+main.wrap { padding-top: 20px; padding-bottom: 48px; }
+.head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
 .head h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .chip { font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; background: var(--card); }
@@ -69,10 +67,13 @@ main { padding: 22px 0 48px; }
 .notice.show { display: block; }
 .grid { display: grid; gap: 16px; }
 .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.stats.ups { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 16px; }
+.ups[hidden] { display: none; }
 .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 16px; }
-@media (max-width: 960px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .charts { grid-template-columns: 1fr; } }
-@media (max-width: 520px) { .stats { grid-template-columns: 1fr; } .bar .pill .txt { display: none; } }
-.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; min-width: 0; }
+@media (max-width: 960px) { .stats, .stats.ups { grid-template-columns: repeat(2, minmax(0, 1fr)); } .charts { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .stats, .stats.ups { grid-template-columns: 1fr; } .bar .pill .txt { display: none; } }
+@media (max-width: 360px) { .logo span { display: none; } }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; min-width: 0; }
 .card.wide { grid-column: 1 / -1; }
 .card h3 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
 .card .desc { margin: 2px 0 14px; font-size: 13px; color: var(--muted); }
@@ -92,8 +93,8 @@ main { padding: 22px 0 48px; }
 .empty { height: 200px; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; padding: 0 20px; }
 .tip {
   position: absolute; pointer-events: none; display: none; min-width: 150px; z-index: 3;
-  background: var(--tip); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
-  font-size: 12px; box-shadow: 0 4px 20px rgba(0,0,0,.12);
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+  font-size: 12px;
 }
 .tip .t { color: var(--muted); margin-bottom: 4px; }
 .tip .r { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
@@ -116,7 +117,7 @@ details.fam { border-bottom: 1px solid var(--border); }
 details.fam:last-child { border-bottom: 0; }
 details.fam summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 16px; align-items: baseline; padding: 10px 0; cursor: pointer; list-style: none; }
 details.fam summary::-webkit-details-marker { display: none; }
-details.fam summary .h { display: block; color: var(--muted); font-size: 12px; font-family: inherit; word-break: normal; }
+details.fam summary .h { display: block; color: var(--muted); font-size: 12px; font-family: inherit; word-break: normal; overflow-wrap: anywhere; }
 details.fam table { margin: 0 0 12px; }
 details.fam td { padding: 6px 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -126,7 +127,7 @@ details.fam td { padding: 6px 0; }
 <nav>
   <div class="wrap bar">
     <div class="logo">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#1877F2"/><path d="M12 5l6 2.5v4.2c0 3.6-2.5 6.5-6 7.8-3.5-1.3-6-4.2-6-7.8V7.5L12 5z" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.3 12.2l1.9 1.9 3.6-3.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#3B5272"/><path d="M12 5l6 2.5v4.2c0 3.6-2.5 6.5-6 7.8-3.5-1.3-6-4.2-6-7.8V7.5L12 5z" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.3 12.2l1.9 1.9 3.6-3.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span>Bot Check</span>
     </div>
     <span class="pill"><span class="dot" id="dot"></span><span class="txt" id="updated">Loading</span></span>
@@ -153,7 +154,9 @@ details.fam td { padding: 6px 0; }
   </div>
   <div class="notice" id="notice" role="alert"></div>
 
-  <section class="grid stats" aria-label="Totals since Anubis started">
+  <section class="grid stats ups" id="ups" aria-label="Uptime" hidden></section>
+
+  <section class="grid stats" aria-label="Totals">
     <div class="card stat">
       <div class="k">Challenges issued <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/></svg></div>
       <div class="v" id="s-issued">&ndash;</div><div class="s" id="s-issued-r">since Anubis started</div>
@@ -205,7 +208,7 @@ details.fam td { padding: 6px 0; }
       <div class="chart" id="c-gor"></div>
     </div>
     <div class="card wide top">
-      <h3>Decisions by rule</h3><p class="desc">What the gate decided, since Anubis started</p>
+      <h3>Decisions by rule</h3><p class="desc">What the gate decided, <span id="r-since">since Anubis started</span></p>
       <div id="rules"><div class="empty">No decisions yet.</div></div>
     </div>
     <div class="card wide">
@@ -217,7 +220,7 @@ details.fam td { padding: 6px 0; }
   </section>
 
   <footer>
-    Charts cover the time this page has been open (kept while you reload). Totals start at zero whenever Anubis restarts.
+    Charts cover the time this page has been open (kept while you reload). Uptime counts from the last start; a reload does not reset it.
   </footer>
 </main>
 
@@ -379,7 +382,7 @@ details.fam td { padding: 6px 0; }
     svg.addEventListener("mouseleave", function () { tip.style.display = "none"; cross.setAttribute("opacity", 0); });
   }
 
-  // ---- histogram (static: since Anubis started)
+  // ---- histogram (static: all the time counted)
   function histogram(s) {
     var box = $("c-hist"), merged = {};
     all(s, "anubis_time_taken_bucket").forEach(function (r) { var le = r.labels.le === "+Inf" ? Infinity : parseFloat(r.labels.le); merged[le] = (merged[le] || 0) + r.value; });
@@ -495,17 +498,41 @@ details.fam td { padding: 6px 0; }
     return d ? d + " d " + h + " h" : h ? h + " h " + m + " min" : m + " min";
   }
 
+  // ---- uptime: the services, then the operating system
+  function day(sec) { return new Date(sec * 1000).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); }
+  var UNITS = [["Anubis", /^anubis\.service$/], ["Nginx", /^nginx\.service$/], ["PHP", /^php([\d.]*)-fpm\.service$/], ["MariaDB", /^mariadb\.service$/], ["Valkey", /^valkey-server\.service$/]];
+  function uptimes(s) {
+    var box = $("ups"), boot = one(s, "anubis_host_boot_time_seconds"), units = all(s, "anubis_unit_start_time_seconds"), list = [];
+    UNITS.forEach(function (d) {   // PHP: one card per running version
+      var hits = units.filter(function (x) { return d[1].test(x.labels.unit || ""); });
+      if (!hits.length) list.push({ name: d[0], at: null });
+      hits.forEach(function (x) { list.push({ name: (d[0] + " " + (d[1].exec(x.labels.unit)[1] || "")).trim(), at: x.value }); });
+    });
+    list.push({ name: "Operating system", at: boot });
+    clear(box);
+    box.hidden = !units.length && boot == null;   // an Anubis build that does not report them
+    if (box.hidden) return;
+    list.forEach(function (u) {
+      var c = el("div", { "class": "card stat" });
+      c.appendChild(el("div", { "class": "k" }, u.name + " uptime"));
+      c.appendChild(el("div", { "class": "v" }, u.at == null ? "–" : dur(Math.max(0, Date.now() / 1000 - u.at))));
+      c.appendChild(el("div", { "class": "s" }, u.at == null ? "not running on this server" : "since " + day(u.at)));
+      box.appendChild(c);
+    });
+  }
+
   function chip(label, value) { var c = el("span", { "class": "chip" }, label + " "); c.appendChild(el("b", null, value)); return c; }
 
   function render(s, rates) {
     var issued = sum(s, "anubis_challenges_issued"), solved = sum(s, "anubis_challenges_validated");
     $("title").textContent = "Anubis on " + location.host;
+    var from = one(s, "anubis_metrics_since_timestamp_seconds"), since = from ? "since " + day(from) : "since Anubis started";
+    $("r-since").textContent = since;
+    uptimes(s);
     var chips = $("chips"); clear(chips);
     var gi = all(s, "go_info")[0], lim = one(s, "go_gc_gomemlimit_bytes");
     var bi = s.filter(function (x) { return /_build_info$/.test(x.name) && x.name !== "go_build_info" && x.labels.version; })[0];
     if (bi) chips.appendChild(chip("Version", bi.labels.version));
-    var st = one(s, "process_start_time_seconds");
-    if (st) chips.appendChild(chip("Up", dur(Date.now() / 1000 - st)));
     if (gi && gi.labels.version) chips.appendChild(chip("Go", gi.labels.version.replace(/^go/, "")));
     chips.appendChild(chip("CPUs", num(one(s, "go_sched_gomaxprocs_threads"))));
     if (lim && lim < 1e15) chips.appendChild(chip("Memory limit", bytes(lim)));
@@ -515,8 +542,8 @@ details.fam td { padding: 6px 0; }
 
     $("s-issued").textContent = num(issued);
     $("s-solved").textContent = num(solved);
-    $("s-issued-r").textContent = rates ? rate(rates.issued) + " now" : "since Anubis started";
-    $("s-solved-r").textContent = rates ? rate(rates.solved) + " now" : "since Anubis started";
+    $("s-issued-r").textContent = rates ? rate(rates.issued) + " now" : since;
+    $("s-solved-r").textContent = rates ? rate(rates.solved) + " now" : since;
     var sr = issued ? Math.min(100, solved / issued * 100) : null;
     $("s-rate").textContent = pct(sr);
     $("s-rate-bar").style.width = (sr || 0) + "%";
@@ -560,11 +587,12 @@ details.fam td { padding: 6px 0; }
           checks: sum(s, "anubis_policy_results"), cpu: one(s, "process_cpu_seconds_total")
         };
         var rates = last ? last.rates : null;
-        // Any counter going down means Anubis restarted; a gap of over 5
-        // minutes (a reload the next day, a long-hidden tab) starts over too,
-        // rather than drawing one averaged line across it.
+        // The totals outlive a restart of Anubis, so one that goes down means
+        // they were lost; a gap of over 5 minutes (a reload the next day, a
+        // long-hidden tab) starts over too, rather than drawing one averaged
+        // line across it.
         if (prev && (cur.issued < prev.issued || cur.solved < prev.solved || cur.checks < prev.checks ||
-            (cur.cpu != null && prev.cpu != null && cur.cpu < prev.cpu) || now - prev.t > 300000 || now < prev.t)) {
+            now - prev.t > 300000 || now < prev.t)) {
           hist = []; prev = null; rates = null;
         }
         if (!prev || now - prev.t >= 3000) {   // a rate needs a few seconds between samples
@@ -573,7 +601,7 @@ details.fam td { padding: 6px 0; }
             rates = {
               issued: Math.max(0, (cur.issued - prev.issued) / dt * 60), solved: Math.max(0, (cur.solved - prev.solved) / dt * 60),
               checks: Math.max(0, (cur.checks - prev.checks) / dt * 60),
-              cpu: cur.cpu != null && prev.cpu != null ? Math.max(0, (cur.cpu - prev.cpu) / dt * 100) : null
+              cpu: cur.cpu != null && prev.cpu != null && cur.cpu >= prev.cpu ? (cur.cpu - prev.cpu) / dt * 100 : null   // less CPU time: Anubis restarted
             };
             hist.push({
               t: now, issued: rates.issued, solved: rates.solved, checks: rates.checks, cpu: rates.cpu,

@@ -1,3 +1,16 @@
+### Local fork changes (December 27, 2026, 1.7.39)
+
+For ubuntu-setup-script 1.22.96.
+
+* **The Anubis monitor shows uptimes**: how long Anubis, nginx, PHP-FPM,
+  MariaDB, Valkey and the operating system have been running, each with its start time.  An
+  Anubis build that does not report them shows the page as before.
+* **Its totals say since when they count.**  They now outlive a restart of
+  Anubis, so a restart no longer clears the charts either.
+* **Same colours as the challenge and error pages** (slate blue on grey, light
+  and dark), no shadows, equal gaps, and no sideways scrolling on narrow
+  phones.  Both CSP hashes are updated.
+
 ### Local fork changes (December 25, 2026, 1.7.38)
 
 For ubuntu-setup-script 1.22.91.
