@@ -75,7 +75,8 @@ CONF
 
 # ---- PHP: FastCGI, one process per connection ----
 # Every render appends its URI to $W/renders.  /slow* takes a second; a page
-# listed in $W/forbidden answers 403.
+# listed in $W/forbidden answers 403.  Like XenForo it answers 406 to a
+# request that accepts images only.
 cat > "$W/php.pl" <<'PERL'
 use strict; use IO::Socket::UNIX; $SIG{CHLD} = 'IGNORE';
 my $w = shift; my $s = IO::Socket::UNIX->new(Local => "$w/run/php/php-fpm.sock", Listen => 128) or die $!;
@@ -94,7 +95,8 @@ while (1) {
   open my $l, '>>', "$w/renders"; syswrite $l, "$u\n"; close $l;
   sleep 1 if $path =~ m{^/slow};
   my $no = 0; if (open my $f, '<', "$w/forbidden") { $no = grep { chomp; $_ eq $path } <$f> }
-  my $out = ($no ? "Status: 403 Forbidden\r\n" : '') . "Content-Type: text/html\r\n\r\n";
+  my $img = ($p{HTTP_ACCEPT} // '') =~ m{^image/[a-z]+(?:,\*/\*)?$};
+  my $out = ($img ? "Status: 406 Not Acceptable\r\n" : $no ? "Status: 403 Forbidden\r\n" : '') . "Content-Type: text/html\r\n\r\n";
   $out .= "<html>page $path built " . time . ".$$</html>\n" unless $p{REQUEST_METHOD} eq 'HEAD';
   syswrite $c, pack('CCnnCC', 1, 6, 1, length $out, 0, 0) . $out . pack('CCnnCC', 1, 6, 1, 0, 0, 0) . pack('CCnnCCNN', 1, 3, 1, 8, 0, 0, 0, 0);
   exit;
@@ -271,6 +273,30 @@ for p in /threads/i.1/preview '/threads/i.1/new-posts?after=1&_xfRequestUri=%2Ft
 done
 is "a POST to a thread keeps its form" "$(req $V.133 /threads/i.1/add-reply -X POST -d a=1 | cut -d' ' -f1)" 200
 is "a pass opens an AJAX thread page" "$(req $V.134 /threads/i.1/page-2 "${XHR[@]}" -H 'Cookie: a=b; uss_pass-auth=good; c=d' | cut -d' ' -f1)" 200
+
+# 8b. 1.7.41: a visitor's Accept never reaches a stored page; every spelling of
+# a page's own action is the page; the login limit counts what it must.
+for i in 1 2 3; do req 127.0.0.1 /threads/j.1/ -H 'Accept: image/png,*/*' > /dev/null; done
+is "a page first asked for as an image is stored as the page" "$(req $V.140 /threads/j.1/) $(grep -c '<html>page' "$W/body")" "200 HIT 1"
+expire /threads/j.1/; req $V.141 /threads/j.1/ -H 'Accept: image/png,*/*' > /dev/null; sleep 0.5
+is "and so is one renewed by such a request" "$(req $V.142 /threads/j.1/) $(grep -c '<html>page' "$W/body")" "200 HIT 1"
+for p in /threads/i.1/_index /threads/i.1/-index /threads/i.1/+index /threads/i.1/in_dex /forums/g.2/_index '/index.php?threads/i.1/_index' '/?threads/i.1/.json'; do
+  shut "AJAX does not open $p" $V.143 "$p" "${XHR[@]}"
+done
+# limited NAME ADDR PATH: of 16 POSTs at once some get 429 (burst 10)
+limited() {
+  local i c n=0
+  for (( i = 0; i < 16; i++ )); do c=$(req "$2" "$3" -X POST -d a=1 -H 'Cookie: uss_pass-auth=good'); [[ $c != 429* ]] || n=$((n + 1)); done
+  if (( n >= 3 )); then ok "$1 ($n of 16 refused)"; else bad "$1" "$n of 16 refused"; fi
+}
+i=150
+for p in /login/login "/login/login?$(rep / 7000)" "/index.php?/login/login&$(rep / 7000)" '/index.php?login/login' '/?login/login' '//login/login' '/index.php?_xfRoute=misc/contact' '/?a=1&%5FxfRoute=lost-password/lost'; do
+  i=$((i + 1)); limited "the login limit counts ${p:0:44}" "$V.$i" "$p"
+done
+n=0; for (( i = 0; i < 16; i++ )); do c=$(req $V.170 /threads/i.1/add-reply -X POST -d a=1 -H 'Cookie: uss_pass-auth=good'); [[ $c != 429* ]] || n=$((n + 1)); done
+is "and not a reply" "$n" 0
+n=0; for (( i = 0; i < 16; i++ )); do c=$(req $V.171 '/admin.php?search/search' -X POST -d a=1 -H 'Cookie: uss_pass-auth=good'); [[ $c != 429* ]] || n=$((n + 1)); done
+is "nor a search in the admin panel" "$n" 0
 
 # 9. PHP down: the old copy, no error.
 warm /threads/g.1/; expire /threads/g.1/

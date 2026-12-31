@@ -89,6 +89,13 @@ jobs:
           bin=$(sudo cat "$RUNNER_TEMP/nginx-ci/nginx-bin.path")
           sudo CI=true NGINX_BIN="$bin" bash scripts/ci-guest-refresh-test.sh
 
+      # A pattern that backtracks holds a worker, and at PCRE's limit reads as
+      # no match: every map pattern, on long hostile values.
+      - name: Pattern timing test
+        run: |
+          bin=$(sudo cat "$RUNNER_TEMP/nginx-ci/nginx-bin.path")
+          sudo CI=true NGINX_BIN="$bin" bash scripts/ci-regex-time-test.sh
+
   lint:
     name: ShellCheck and addresses
     runs-on: ubuntu-latest

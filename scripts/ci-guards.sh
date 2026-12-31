@@ -265,7 +265,7 @@ grep -qx 'limit_req zone=limit_req_search burst=10 nodelay;' h5bp/php_xf_handler
   || bad "h5bp/php_xf_handler.conf: limit_req_search is missing"
 [[ $(grep -oF 'search/(?:search|member|[0-9]+/older)' http.d/fastcgi_cache.conf | wc -l) -eq 2 ]] \
   || bad "http.d/fastcgi_cache.conf: \$xf_nocache_uri must list the search routes in both URL forms"
-grep -qF '%5f|%2e|%20)(?:x|%[57]8)' http.d/fastcgi_cache.conf \
+grep -qF '(?:(?<=\+|%20)|[_.]|%5f|%2e)(?:x|%[57]8)' http.d/fastcgi_cache.conf \
   || bad "http.d/fastcgi_cache.conf: \$xf_nocache_uri must match every spelling of _xfRoute"
 # SVG served as a file carries the sandbox policy (1.7.11).
 for f in h5bp/location/xf_static_assets.conf conf.d/templates/sample_chev.conf; do
@@ -658,6 +658,16 @@ sed -n '/^map \$sent_http_content_type \$expires {/,/^}/p' h5bp/web_performance/
 # shellcheck disable=SC2016  # nginx variables, not shell expansions
 grep -qE '^[[:space:]]*"br, gzip"[[:space:]]+gzip;' http.d/fastcgi_cache.conf \
   || bad 'http.d/fastcgi_cache.conf: $guest_cache_enc lost its exact "br, gzip" entry (Cloudflare)'
+
+# 1.7.41: a location that stores XenForo pages gives PHP one fixed Accept and
+# never stores its 406 (an image, for a request that accepts images only).
+for f in h5bp/php_xf.conf h5bp/php_xf_proxy.conf h5bp/anubis/available/xf_server.conf; do
+  n=$(grep -cE '^[[:space:]]*fastcgi_cache_key[[:space:]]' "$f" || true)
+  a=$(grep -cE '^[[:space:]]*fastcgi_param[[:space:]]+HTTP_ACCEPT "text/html' "$f" || true)
+  v=$(grep -cE '^[[:space:]]*fastcgi_cache_valid[[:space:]]+403 406[[:space:]]+0s;' "$f" || true)
+  [[ $n -gt 0 && $a == "$n" && $v == "$n" ]] || bad "$f: $n cache locations, $a with a fixed HTTP_ACCEPT, $v that never store a 406"
+done
+grep -qE '^proxy_cache_valid[[:space:]]+403 406 429 0s;' h5bp/xf_proxy_pass.conf || bad "h5bp/xf_proxy_pass.conf: a 406 must not be stored"
 
 if [[ $fail != 0 ]]; then exit 1; fi
 echo "guards OK"

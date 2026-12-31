@@ -1,3 +1,24 @@
+### Local fork changes (January 1, 2027, 1.7.41)
+
+Four faults that one visitor could use against the others.
+
+* **A stored XenForo page can no longer be replaced by an image.**  XenForo
+  answers 406 with a PNG to a request that accepts images only.  Such a request
+  could be the one that filled or renewed a guest page, and every guest then
+  got the PNG.  PHP now sees one fixed `Accept` on every stored page, and a 406
+  is never stored.
+* **One long address or cookie no longer holds a worker.**  Two patterns grew
+  with the square of the length or faster: a 31 KB address took 1.5 s, in which
+  that worker served nobody.  Those and three milder ones are now linear.
+* **The login limit counts addresses with thousands of slashes.**  Its pattern
+  gave up on them, which nginx reads as no match.  It also counts `_xfRoute=` in
+  the query for login, registration, lost password, search and contact.
+  Searches in the admin panel stay uncounted.
+* **`_index`, `-index`, `in_dex` and `?threads/x.1/.json` meet the challenge** on
+  AJAX requests, like the page they are.
+* `scripts/ci-regex-time-test.sh` times every map pattern on long hostile values
+  in CI, and the other two test scripts check the rest.
+
 ### Local fork changes (December 31, 2026, 1.7.40)
 
 Closes ways past the Anubis challenge.  Bots that solve it are not affected.
