@@ -1,3 +1,23 @@
+### Local fork changes (December 31, 2026, 1.7.40)
+
+Closes ways past the Anubis challenge.  Bots that solve it are not affected.
+
+* **A request header can no longer open the gate.**  An `X-Original-Uri` or
+  `X-Forwarded-Uri` that Anubis could not parse made its check answer 500,
+  which nginx takes for "Anubis is down" and serves the page.  Both are now
+  cleared, and the check gets none of the visitor's headers, only the pass
+  cookie, which must consist of the characters of a signed token.
+* **WordPress's routes count on WordPress only.**  On
+  XenForo, `wc-ajax=` or `rest_route=` added to a `/?threads/...` or
+  `/index.php?threads/...` address skipped the challenge, and so did an
+  `/api/` address with `_xfRoute=`.
+* **`X-Requested-With`, OPTIONS, PUT, PATCH and DELETE no longer skip the
+  challenge on XenForo's threads, forums, posts, profiles and tags.**  Before,
+  each address got 60 to 200 such pages at once.  Profile cards, previews and other
+  AJAX parts, and every POST, work as before.  USS Accelerator's endless
+  scrolling passes the check by itself.
+* `scripts/ci-guards.sh` and `scripts/ci-guest-refresh-test.sh` check all three.
+
 ### Local fork changes (December 27, 2026, 1.7.39)
 
 For ubuntu-setup-script 1.22.96.

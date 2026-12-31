@@ -466,6 +466,27 @@ for l in $(sed -e 's/#.*//' h5bp/anubis/available/*.conf | awk '$1 == "error_pag
   sed -n "/^location @${l} {/,/^}/p" h5bp/anubis/available/*.conf | grep -q 'limit_req zone=anubis_open ' \
     || bad "h5bp/anubis: fail-open location @${l} needs limit_req zone=anubis_open"
 done
+# 1.7.40: nothing a visitor sends may make Anubis answer an error: nginx takes
+# it for an outage and serves the page.  The check gets the pass alone.
+chk=$(sed -n '/^location = \/\.within\.website\/x\/cmd\/anubis\/api\/check {/,/^}/p' h5bp/anubis/locations.conf)
+for want in 'proxy_pass_request_headers off;' 'proxy_set_header Cookie "uss_pass-auth$anubis_pass_family=$anubis_pass_cookie";'; do
+  grep -qxF "    $want" <<<"$chk" || bad "h5bp/anubis/locations.conf: the check needs: $want"
+done
+for want in 'X-Original-Uri' 'X-Forwarded-Uri'; do
+  grep -qxF "proxy_set_header $want \"\";" h5bp/anubis/proxy.conf || bad "h5bp/anubis/proxy.conf must clear $want"
+done
+[[ $(grep -cE 'uss_pass-auth6?=\(\?<anubis_pass_value6?>\[A-Za-z0-9\._-\]\+\)' h5bp/anubis/available/http.conf) -eq 2 ]] \
+  || bad 'h5bp/anubis/available/http.conf: a pass cookie may hold only the characters of a signed token'
+# 1.7.40: WordPress's routes exempt nothing on another app, and a request for
+# a XenForo page skips the challenge only as a POST.
+for a in xf php; do
+  sed -n "/ \$anubis_api_route_$a {/,/^}/p" h5bp/anubis/available/http.conf | grep -qE 'wp-|wc-ajax|rest_route' \
+    && bad "h5bp/anubis/available/http.conf: \$anubis_api_route_$a must not hold WordPress's routes"
+done
+grep -qF '$anubis_resource_xf$anubis_script_xf" $anubis_challenge_xf {' h5bp/anubis/available/http.conf \
+  || bad 'h5bp/anubis/available/http.conf: $anubis_challenge_xf must read $anubis_script_xf'
+sed -n '/ \$anubis_script_xf {/,/^}/p' h5bp/anubis/available/http.conf | grep -qE '^    "~\^1" +0;$' \
+  || bad 'h5bp/anubis/available/http.conf: $anubis_script_xf must be 0 on a page ($anubis_page_xf)'
 grep -q 'limit_req zone=anubis_api ' h5bp/anubis/locations.conf \
   || bad "h5bp/anubis/locations.conf: the public /.within.website/ endpoints need limit_req zone=anubis_api"
 if compgen -G 'h5bp/anubis/enabled/*' >/dev/null || compgen -G 'h5bp/anubis/seo-bots*' >/dev/null; then

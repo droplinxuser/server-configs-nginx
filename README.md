@@ -117,10 +117,13 @@ or `--optimize anubis=on`)
   seconds and 2 a second per address after a burst of 30.  On WordPress and
   Chevereto only pass holders, loopback and crawlers renew it.
 - Limited instead, without a pass cookie: AJAX (`X-Requested-With`) and
-  API routes (`/api/`, `/rest/vN/`, `/wp-json/`, `admin-ajax.php`,
-  `wc-ajax`, CORS preflights) to 30 a minute after a burst of 60 per address
+  the app's own API routes (`/api/`, CORS preflights; WordPress `/wp-json/`,
+  `admin-ajax.php`, `wc-ajax`; Shlink `/rest/vN/`) to 30 a minute after a
+  burst of 60 per address
   (`anubis_aux`); form POSTs and uploads to 60 a minute after 200
-  (`anubis_post`). Over it, the challenge.
+  (`anubis_post`). Over it, the challenge.  XenForo's threads, forums, posts,
+  profiles and tags get the challenge at once unless the request is a POST
+  (1.7.40).
 - If Anubis is down, pages are served unchecked (2 a second after a burst
   of 30 per address); a request over a limit gets 429.
 - Behind a CDN: the pass cookie arrives on a 302 from

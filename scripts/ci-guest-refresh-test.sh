@@ -2,7 +2,8 @@
 # Runtime test of the Anubis gate on XenForo: an expired guest page is served
 # at once and renewed by the same visit (1.7.33), while the challenge and the
 # stampede protection keep working; and which pass cookie counts for an IPv4
-# and an IPv6 visitor (1.7.34).
+# and an IPv6 visitor (1.7.34); and that no header, method or parameter opens
+# the gate (1.7.40).
 #
 # Starts a private nginx with this tree's own files (the gate enabled) below a
 # temporary directory, on one loopback port.  Two small Perl servers stand in
@@ -100,6 +101,8 @@ while (1) {
 }
 PERL
 # ---- Anubis: the pass "good" is valid, everything else gets the challenge ----
+# Like the real one it answers 400 to a control character in a header and 500
+# to an X-Original-Uri or X-Forwarded-Uri with a dot segment.
 cat > "$W/anubis.pl" <<'PERL'
 use strict; use IO::Socket::UNIX; $SIG{CHLD} = 'IGNORE';
 my $w = shift; my $s = IO::Socket::UNIX->new(Local => "$w/run/anubis/anubis.sock", Listen => 128) or die $!;
@@ -108,6 +111,8 @@ while (1) {
   my $q = ''; while ($q !~ /\r\n\r\n/) { sysread($c, $q, 4096, length $q) or last }
   my ($st, $b) = $q =~ m{^GET \S*/api/check} ? ($q =~ /uss_pass-auth6?=good\b/ ? ('200 OK', '') : ('401 Unauthorized', ''))
                                             : ('429 Too Many Requests', '<html id="anubis_challenge"></html>');
+  ($st, $b) = ('500 Internal Server Error', '') if $q =~ m{^X-(?:Original|Forwarded)-Uri:[^\r]*/\.\.}mi;
+  ($st, $b) = ('400 Bad Request', '') if $q =~ /[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]/;
   syswrite $c, "HTTP/1.1 $st\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: " . length($b) . "\r\nConnection: close\r\n\r\n$b"; exit;
 }
 PERL
@@ -229,7 +234,34 @@ st=""; for i in $(seq 1 230); do st+="$(req 2001:db8:2::9 /shouts/sync "${POST[@
 n=$(tr ' ' '\n' <<<"$st" | grep -c '^200$' || true); m=$(tr ' ' '\n' <<<"$st" | grep -c '^429$' || true)
 if (( n >= 200 && n < 230 && m == 230 - n )); then ok "such POSTs meet the limit for visitors without a pass ($n of 230 passed)"; else bad "POST limit" "$n passed, $m refused"; fi
 
-# 8. PHP down: the old copy, no error.
+# 8. No header, method or parameter opens the gate (1.7.40).
+# shut NAME ADDR PATH [curl args...]: refused, and nothing rendered
+shut() {
+  local d=$1 n c; shift; n=$(wc -l < "$W/renders"); c=$(req "$@")
+  is "$d" "$([[ $c == 4* ]] && echo refused || echo "$c"):$(( $(wc -l < "$W/renders") - n ))" "refused:0"
+}
+XHR=(-H 'X-Requested-With: XMLHttpRequest') JUNK='Cookie: uss_pass-auth=forged'
+shut "X-Original-Uri with a dot segment"  $V.120 /threads/h.1/ -H 'X-Original-Uri: /../x'
+shut "X-Forwarded-Uri with a dot segment" $V.120 /threads/h.2/ -H 'X-Forwarded-Uri: /../x'
+shut "the same with a forged pass"        $V.120 /threads/h.3/ -H 'X-Original-Uri: /../x' -H "$JUNK"
+shut "a control character in a header"    $V.120 /threads/h.4/ -H $'X-Any: a\001b'
+shut "the same with a forged pass"        $V.120 /threads/h.5/ -H $'X-Any: a\001b' -H "$JUNK"
+shut "a control character in the pass"    $V.120 /threads/h.6/ -H $'Cookie: uss_pass-auth=a\001b'
+i=0
+for p in '/threads/i.1/?wc-ajax=1' '/?threads/i.1/&rest_route=x' '/index.php?threads/i.1/&wc-ajax=1' '/wp-json/?_xfRoute=threads/i.1/' '/api/?_xfRoute=threads/i.1/' '/api/?%5FxfRoute=threads/i.1/'; do
+  i=$((i + 1)); shut "no exemption for $p" "$V.$((120 + i))" "$p"
+done
+for p in /threads/i.1/ /threads/i.1 /threads/i.1/page-2 /threads/i.1/latest /threads/i.1/index //threads/i.1/ '/index.php?threads/i.1/' '/%74hreads/i.1/' /forums/general/ /forums/general/page-3 /posts/12/ /members/bob.5/ '/members/bob.5/?tooltip=true&tooltip=0' '/threads/i.1/?tooltip=true' /tags/x/; do
+  shut "AJAX does not open $p" $V.130 "$p" "${XHR[@]}"
+done
+for m in OPTIONS PUT PATCH DELETE; do shut "$m does not open a thread" $V.131 /threads/i.1/ -X "$m"; done
+for p in /threads/i.1/preview '/threads/i.1/new-posts?after=1&_xfRequestUri=%2Fthreads%2Fi.1%2F' /members/bob.5/tooltip '/members/bob.5/?tooltip=true&_xfRequestUri=%2F&_xfWithData=1&_xfResponseType=json' '/index.php?members/bob.5/&tooltip=true&_xfToken=1' '/members/find?q=bo' '/index.php?members/find&q=bo' /posts/12/show /misc/style '/misc/x?a%5B0%5D=1' /api/threads/; do
+  is "AJAX still reaches $p" "$(req $V.132 "$p" "${XHR[@]}" | cut -d' ' -f1)" 200
+done
+is "a POST to a thread keeps its form" "$(req $V.133 /threads/i.1/add-reply -X POST -d a=1 | cut -d' ' -f1)" 200
+is "a pass opens an AJAX thread page" "$(req $V.134 /threads/i.1/page-2 "${XHR[@]}" -H 'Cookie: a=b; uss_pass-auth=good; c=d' | cut -d' ' -f1)" 200
+
+# 9. PHP down: the old copy, no error.
 warm /threads/g.1/; expire /threads/g.1/
 kill "$PHP_PID"; wait "$PHP_PID" 2>/dev/null || true; rm -f "$W/run/php/php-fpm.sock"
 is "PHP down: the old copy" "$(req $V.80 /threads/g.1/)" "200 STALE"
