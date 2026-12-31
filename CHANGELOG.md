@@ -16,6 +16,9 @@ Closes ways past the Anubis challenge.  Bots that solve it are not affected.
   each address got 60 to 200 such pages at once.  Profile cards, previews and other
   AJAX parts, and every POST, work as before.  USS Accelerator's endless
   scrolling passes the check by itself.
+* **No extra work on ordinary pages.**  The new patterns are looked at only when
+  a request claims to be AJAX or an API call, or writes.  They stay fast on long
+  addresses, and an address of 4,000 characters gets the challenge.
 * `scripts/ci-guards.sh` and `scripts/ci-guest-refresh-test.sh` check all three.
 
 ### Local fork changes (December 27, 2026, 1.7.39)

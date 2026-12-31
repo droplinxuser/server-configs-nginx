@@ -480,12 +480,18 @@ done
 # 1.7.40: WordPress's routes exempt nothing on another app, and a request for
 # a XenForo page skips the challenge only as a POST.
 for a in xf php; do
-  sed -n "/ \$anubis_api_route_$a {/,/^}/p" h5bp/anubis/available/http.conf | grep -qE 'wp-|wc-ajax|rest_route' \
-    && bad "h5bp/anubis/available/http.conf: \$anubis_api_route_$a must not hold WordPress's routes"
+  sed -n "/ \$anubis_api_\(route\|match\)_$a {/,/^}/p" h5bp/anubis/available/http.conf | grep -qE 'wp-|wc-ajax|rest_route' \
+    && bad "h5bp/anubis/available/http.conf: \$anubis_api_match_$a must not hold WordPress's routes"
+  grep -qxF "    1       \$anubis_api_match_$a;" h5bp/anubis/available/http.conf \
+    || bad "h5bp/anubis/available/http.conf: \$anubis_api_route_$a must ask \$anubis_api_match_$a"
+done
+for want in '    1       $anubis_route_match;' '    000     0;' '    "~^[01]:POST:" 0;' '    "~^.{4000}" 1;'; do
+  grep -qxF "$want" h5bp/anubis/available/http.conf || bad "h5bp/anubis/available/http.conf: the XenForo page maps need: $want"
 done
 grep -qF '$anubis_resource_xf$anubis_script_xf" $anubis_challenge_xf {' h5bp/anubis/available/http.conf \
   || bad 'h5bp/anubis/available/http.conf: $anubis_challenge_xf must read $anubis_script_xf'
-sed -n '/ \$anubis_script_xf {/,/^}/p' h5bp/anubis/available/http.conf | grep -qE '^    "~\^1" +0;$' \
+sed -n '/ \$anubis_script_xf {/,/^}/p' h5bp/anubis/available/http.conf | grep -qxF '    default $anubis_script_part_xf;' \
+  && sed -n '/^map \$anubis_page_xf \$anubis_script_part_xf {/,/^}/p' h5bp/anubis/available/http.conf | grep -qE '^    1 +0;$' \
   || bad 'h5bp/anubis/available/http.conf: $anubis_script_xf must be 0 on a page ($anubis_page_xf)'
 grep -q 'limit_req zone=anubis_api ' h5bp/anubis/locations.conf \
   || bad "h5bp/anubis/locations.conf: the public /.within.website/ endpoints need limit_req zone=anubis_api"

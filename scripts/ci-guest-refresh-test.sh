@@ -255,6 +255,17 @@ for p in /threads/i.1/ /threads/i.1 /threads/i.1/page-2 /threads/i.1/latest /thr
   shut "AJAX does not open $p" $V.130 "$p" "${XHR[@]}"
 done
 for m in OPTIONS PUT PATCH DELETE; do shut "$m does not open a thread" $V.131 /threads/i.1/ -X "$m"; done
+# Long addresses must not run a pattern into PCRE's limits: that reads as no
+# match and opened the page.  Nor may an odd method or index.php/ as a folder.
+rep() { local i s=; for (( i = 0; i < $2; i++ )); do s+=$1; done; printf %s "$s"; }
+for n in 1000 3800 7000; do
+  shut "a thread with $n digits" $V.135 "/threads/$(rep 1 $n).1/page-2" "${XHR[@]}"
+  shut "the route after $n bytes of %5b" $V.135 "/api/?a$(rep %5b $((n / 3)))=1&_xfRoute=threads/i.1/" "${XHR[@]}"
+  shut "the route after $n plain characters" $V.135 "/api/?$(rep a $n)=1&_xfRoute=threads/i.1/" "${XHR[@]}"
+  shut "tooltip=0 after $n bytes of parameters" $V.135 "/members/bob.5/?tooltip=true$(rep '&_xf=' $((n / 5)))&tooltip=0" "${XHR[@]}"
+done
+for m in M-SEARCH GET-X; do shut "$m does not open a thread" $V.136 /threads/i.1/ -X "$m" "${XHR[@]}"; done
+shut "nor index.php/ as a folder" $V.136 /index.php/threads/i.1/ "${XHR[@]}"
 for p in /threads/i.1/preview '/threads/i.1/new-posts?after=1&_xfRequestUri=%2Fthreads%2Fi.1%2F' /members/bob.5/tooltip '/members/bob.5/?tooltip=true&_xfRequestUri=%2F&_xfWithData=1&_xfResponseType=json' '/index.php?members/bob.5/&tooltip=true&_xfToken=1' '/members/find?q=bo' '/index.php?members/find&q=bo' /posts/12/show /misc/style '/misc/x?a%5B0%5D=1' /api/threads/; do
   is "AJAX still reaches $p" "$(req $V.132 "$p" "${XHR[@]}" | cut -d' ' -f1)" 200
 done
