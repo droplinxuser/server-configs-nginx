@@ -390,6 +390,9 @@ else
     awk '/_anubis_cacheable\) / { c = NR } /^if \(\$anubis_challenge_/ { g = NR } END { exit !(c == 0 || c < g) }' "$pl" || bad "$pl: the cache lookup test must come before the challenge"
     grep -qx 'limit_req zone=anubis_aux burst=60 nodelay;' "$pl" || bad "$pl: limit_req zone=anubis_aux is missing"
     grep -qx 'limit_req zone=anubis_post burst=200 nodelay;' "$pl" || bad "$pl: limit_req zone=anubis_post is missing"
+    if [[ $pl == */wp_page_limit.conf ]]; then
+      grep -qx 'limit_req zone=anubis_res_wp burst=600 nodelay;' "$pl" || bad "$pl: limit_req zone=anubis_res_wp is missing (feeds and wc-api skip the challenge)"
+    fi
     if [[ $pl == */xf_page_limit.conf ]]; then
       grep -qx 'limit_req zone=anubis_res burst=600 nodelay;' "$pl" || bad "$pl: limit_req zone=anubis_res is missing (attachments and feeds skip the challenge)"
     fi
@@ -667,14 +670,45 @@ grep -qE '^[[:space:]]*"br, gzip"[[:space:]]+gzip;' http.d/fastcgi_cache.conf \
   || bad 'http.d/fastcgi_cache.conf: $guest_cache_enc lost its exact "br, gzip" entry (Cloudflare)'
 
 # 1.7.41: a location that stores XenForo pages gives PHP one fixed Accept and
-# never stores its 406 (an image, for a request that accepts images only).
+# never stores its 406 (an image, for a request that accepts images only) or 429.
 for f in h5bp/php_xf.conf h5bp/php_xf_proxy.conf h5bp/anubis/available/xf_server.conf; do
   n=$(grep -cE '^[[:space:]]*fastcgi_cache_key[[:space:]]' "$f" || true)
   a=$(grep -cE '^[[:space:]]*fastcgi_param[[:space:]]+HTTP_ACCEPT "text/html' "$f" || true)
-  v=$(grep -cE '^[[:space:]]*fastcgi_cache_valid[[:space:]]+403 406[[:space:]]+0s;' "$f" || true)
-  [[ $n -gt 0 && $a == "$n" && $v == "$n" ]] || bad "$f: $n cache locations, $a with a fixed HTTP_ACCEPT, $v that never store a 406"
+  v=$(grep -cE '^[[:space:]]*fastcgi_cache_valid[[:space:]]+403 406 429[[:space:]]+0s;' "$f" || true)
+  [[ $n -gt 0 && $a == "$n" && $v == "$n" ]] || bad "$f: $n cache locations, $a with a fixed HTTP_ACCEPT, $v that never store a 406 or 429"
 done
 grep -qE '^proxy_cache_valid[[:space:]]+403 406 429 0s;' h5bp/xf_proxy_pass.conf || bad "h5bp/xf_proxy_pass.conf: a 406 must not be stored"
+
+# 1.7.43: an answer XenForo did not finish (the empty page or redirect for a
+# discouraged address) is never stored.  $xf_upstream_unfinished must not go
+# into h5bp/php_xf_proxy.conf: no controller runs there, and /sitemap.php sends
+# neither header.  Check 6 compares the gate's copies, check 8 the proxy cache.
+grep -qF 'map "$upstream_http_expires$upstream_http_cache_control|$upstream_status|$upstream_http_content_type" $xf_upstream_unfinished {' http.d/fastcgi_cache.conf \
+  || bad 'http.d/fastcgi_cache.conf: map $xf_upstream_unfinished is missing'
+grep -qE '^fastcgi_no_cache .*\$xf_upstream_unfinished[ ;]' h5bp/php_xf.conf \
+  || bad 'h5bp/php_xf.conf: fastcgi_no_cache must include $xf_upstream_unfinished'
+# A ban or flood notice answers one visitor: never stored, ahead of "any".
+for f in h5bp/php_chev_cache.conf h5bp/php_flarum.conf h5bp/anubis/available/server.conf; do
+  awk '/^[ \t]*fastcgi_cache_key[ \t]/ { k++ } /^[ \t]*fastcgi_cache_valid[ \t]+401 403 429 0s;/ { v++; s = 1 }
+    /^[ \t]*fastcgi_cache_valid[ \t]+any[ \t]/ { if (!s) b = 1; s = 0 } END { exit !(k > 0 && k == v && !b) }' "$f" \
+    || bad "$f: every guest cache needs 'fastcgi_cache_valid 401 403 429 0s;' before 'any'"
+done
+# WooCommerce's login pages meet the credential limit; its Store API does not.
+[[ $(grep -cF '"~*^POST:(?![^?]*/wp-json/)[^?]*/(?:my-account|checkout(?!/+order-received))(?:[/?]|$)" $limit_req_login_key;' http.d/limit_req.conf) -eq 1 ]] \
+  || bad "http.d/limit_req.conf: the line for my-account and checkout (WooCommerce's login form) is missing"
+# What skips the challenge on WordPress is limited per address.
+ah=h5bp/anubis/available/http.conf
+sed -n '/^map "[^"]*\$anubis_resource_wp" \$anubis_res_wp_key {/,/^}/p' "$ah" | grep -qE '^    0001 +\$limit_req_login_key;$' \
+  && grep -qx 'limit_req_zone $anubis_res_wp_key zone=anubis_res_wp:10m rate=10r/s;' "$ah" \
+  || bad "$ah: WordPress's resources need their own limit (anubis_res_wp)"
+sed -n '/^location @wp_guest_cache_limited {/,/^}/p' h5bp/anubis/available/server.conf | grep -qxF '    limit_req zone=anubis_res_wp burst=600 nodelay;' \
+  || bad "h5bp/anubis/available/server.conf: @wp_guest_cache_limited needs limit_req zone=anubis_res_wp"
+# X-Frame-Options: left out only on an answer WordPress marks as its embed.
+# shellcheck disable=SC2016  # nginx variables, not shell expansions
+grep -qx 'add_header X-Frame-Options $wp_frame_options always;' h5bp/basic_headers.conf \
+  || bad 'h5bp/basic_headers.conf: X-Frame-Options must be $wp_frame_options (post embeds)'
+sed -n '/^map \$upstream_http_x_wp_embed \$wp_frame_options {/,/^}/p' http.d/wordpress_embed.conf | grep -qx '    default $x_frame_options;' \
+  || bad 'http.d/wordpress_embed.conf: $wp_frame_options must default to $x_frame_options'
 
 if [[ $fail != 0 ]]; then exit 1; fi
 echo "guards OK"

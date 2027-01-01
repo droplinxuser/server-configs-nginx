@@ -3,16 +3,18 @@
 # at once and renewed by the same visit (1.7.33), while the challenge and the
 # stampede protection keep working; and which pass cookie counts for an IPv4
 # and an IPv6 visitor (1.7.34); and that no header, method or parameter opens
-# the gate (1.7.40).
+# the gate (1.7.40).  Since 1.7.43 also: what the XenForo, Chevereto and Flarum
+# guest caches and the XenForo front proxy must never store, and the gate and
+# headers of a WordPress site.
 #
 # Starts a private nginx with this tree's own files (the gate enabled) below a
-# temporary directory, on one loopback port.  Two small Perl servers stand in
+# temporary directory, on three loopback ports.  Two small Perl servers stand in
 # for PHP (each render is counted) and for Anubis.  Nothing outside the
 # temporary directory is read or written; no root, PHP or Anubis needed.
 #
 #   NGINX_BIN   the nginx to run (required; needs auth_request)
 #   TREE        the tree to test (default: this checkout)
-#   PORT        loopback port (default: a random one)
+#   PORT        loopback port (default: a random one); the next two are used too
 set -Eeuo pipefail
 TREE=${TREE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 NGINX_BIN=${NGINX_BIN:?NGINX_BIN must name an nginx binary}
@@ -69,14 +71,70 @@ server {
     location / { try_files \$uri /index.php?\$uri&\$args; }
     include h5bp/php_xf.conf;
 }
+server {
+    listen 127.0.0.1:$PORT;
+    server_name wp.example;
+    root $W/www;
+    set_real_ip_from 127.0.0.1;
+    real_ip_header X-Test-Addr;
+    include h5bp/wordpress_cache.conf;
+    include h5bp/wordpress.conf;
+    include h5bp/php_wp.conf;
+    include h5bp/basic_headers.conf;
+}
+server {
+    listen 127.0.0.1:$PORT;
+    server_name chev.example;
+    root $W/www;
+    set_real_ip_from 127.0.0.1;
+    real_ip_header X-Test-Addr;
+    location / { try_files \$uri /index.php\$is_args\$query_string; }
+    include h5bp/php_chev_cache.conf;
+    include h5bp/basic_headers.conf;
+}
+server {
+    listen 127.0.0.1:$PORT;
+    server_name flarum.example;
+    root $W/www;
+    set_real_ip_from 127.0.0.1;
+    real_ip_header X-Test-Addr;
+    include h5bp/flarum.conf;
+    include h5bp/php_flarum.conf;
+    include h5bp/basic_flarum_headers.conf;
+}
+# A XenForo front proxy, and its origin with the headers this tree adds there.
+server {
+    listen 127.0.0.1:$((PORT + 1));
+    server_name forum.example;
+    location / {
+        proxy_pass http://127.0.0.1:$((PORT + 2));
+        proxy_hide_header X-Cache-Status;
+        include h5bp/xf_proxy_pass.conf;
+    }
+}
+server {
+    listen 127.0.0.1:$((PORT + 2));
+    server_name forum.example;
+    root $W/www;
+    set_real_ip_from 127.0.0.1;
+    real_ip_header X-Test-Addr;
+    include h5bp/basic_xf_headers.conf;
+    location = /old/ { return 301 /new/; }
+    location / { rewrite ^ /index.php last; }
+    location = /index.php { include h5bp/php_xf_handler.conf; }
+}
 CONF
 } > "$W/etc/conf.d/forum.conf"
-: > "$W/www/index.php"; : > "$W/renders"
+: > "$W/www/index.php"; : > "$W/www/wp-login.php"; : > "$W/www/wp-comments-post.php"; : > "$W/renders"
 
 # ---- PHP: FastCGI, one process per connection ----
 # Every render appends its URI to $W/renders.  /slow* takes a second; a page
 # listed in $W/forbidden answers 403.  Like XenForo it answers 406 to a
-# request that accepts images only.
+# request that accepts images only.  A finished answer has the Expires and
+# Cache-Control of XenForo's App::complete(); an address in $W/discouraged
+# ("ADDRESS blank" or "ADDRESS bounce") gets what its discourage() sends: PHP's
+# own headers and no page.  A path in $W/flood answers 429, and a WordPress
+# post embed has that template's own header.
 cat > "$W/php.pl" <<'PERL'
 use strict; use IO::Socket::UNIX; $SIG{CHLD} = 'IGNORE';
 my $w = shift; my $s = IO::Socket::UNIX->new(Local => "$w/run/php/php-fpm.sock", Listen => 128) or die $!;
@@ -95,9 +153,16 @@ while (1) {
   open my $l, '>>', "$w/renders"; syswrite $l, "$u\n"; close $l;
   sleep 1 if $path =~ m{^/slow};
   my $no = 0; if (open my $f, '<', "$w/forbidden") { $no = grep { chomp; $_ eq $path } <$f> }
+  my $busy = 0; if (open my $f, '<', "$w/flood") { $busy = grep { chomp; $_ eq $path } <$f> }
+  my $how = ''; if (open my $f, '<', "$w/discouraged") { /^(\S+) (\w+)/ && $1 eq $p{REMOTE_ADDR} and $how = $2 while <$f> }
   my $img = ($p{HTTP_ACCEPT} // '') =~ m{^image/[a-z]+(?:,\*/\*)?$};
-  my $out = ($img ? "Status: 406 Not Acceptable\r\n" : $no ? "Status: 403 Forbidden\r\n" : '') . "Content-Type: text/html\r\n\r\n";
+  my $out = ($img ? "Status: 406 Not Acceptable\r\n" : $no ? "Status: 403 Forbidden\r\n" : $busy ? "Status: 429 Too Many Requests\r\n" : '')
+    . "Content-Type: text/html; charset=utf-8\r\n"
+    . ($p{HTTP_HOST} eq 'wp.example' ? '' : "Expires: Thu, 19 Nov 1981 08:52:00 GMT\r\nCache-Control: private, no-cache, max-age=0\r\n")
+    . ($p{HTTP_HOST} eq 'wp.example' && $u =~ m{/embed/$|[?&]embed=true$} && $path ne '/shop/embed/' ? "X-WP-embed: true\r\n" : '') . "\r\n";
   $out .= "<html>page $path built " . time . ".$$</html>\n" unless $p{REQUEST_METHOD} eq 'HEAD';
+  $out = "Content-type: text/html; charset=UTF-8\r\n\r\n" if $how eq 'blank';
+  $out = "Status: 302 Found\r\nLocation: https://elsewhere.example/\r\nContent-type: text/html; charset=UTF-8\r\n\r\n" if $how eq 'bounce';
   syswrite $c, pack('CCnnCC', 1, 6, 1, length $out, 0, 0) . $out . pack('CCnnCC', 1, 6, 1, 0, 0, 0) . pack('CCnnCCNN', 1, 3, 1, 8, 0, 0, 0, 0);
   exit;
 }
@@ -131,10 +196,12 @@ sleep 0.5
 
 # ---- helpers ----
 # req ADDR PATH [curl args...] -> "STATUS X-CACHE-STATUS"; body in $W/body
+# H and TO: another host name or port than the board's
+H=forum.example TO=$PORT
 req() {
   local a=$1 p=$2; shift 2
-  curl -s --noproxy '*' --max-time 15 -H 'Host: forum.example' -H "X-Test-Addr: $a" -o "$W/body" \
-    -w '%{http_code} %header{x-cache-status}' "$@" "http://127.0.0.1:$PORT$p" || true
+  curl -s --noproxy '*' --max-time 15 -H "Host: $H" -H "X-Test-Addr: $a" -o "$W/body" \
+    -w '%{http_code} %header{x-cache-status}' "$@" "http://127.0.0.1:$TO$p" || true
 }
 renders() { grep -cxF -- "$1" "$W/renders" || true; }
 built()   { sed -n 's/.* built \(.*\)<.*/\1/p' "$W/body"; }
@@ -147,7 +214,7 @@ expire() {
   for p in "$@"; do
     while IFS= read -r f; do
       perl -e 'open my $h, "+<", $ARGV[0] or die; binmode $h; seek $h, 8, 0; print $h pack("q<", time - 120)' "$f"
-    done < <(grep -rlaF -- "|$p|" "$W/home/nginx_cache")
+    done < <(grep -rlaF -- "|$p|" "$W/home/nginx_cache" "$W/home/nginx_cache_chev" "$W/home/xf_proxy_cache")
   done
 }
 V=203.0.113
@@ -304,12 +371,93 @@ is "nor a search in the admin panel" "$n" 0
 X='%20HTTP/1.1%0d%0aX-Real-IP:%20192.0.2.9%0d%0aX-Smuggled:%20'
 Y='%20HTTP/1.1%0d%0aHost:%20h%0d%0a%0d%0aGET%20/smuggled%20HTTP/1.1%0d%0aX:%20'
 i=180
-for p in '/threads/a%20b.31/' "/threads/c.32$X" "/threads/c.33$Y" '/threads/c%0ab.34/' "/threads/c.35/?q=$X" "/index.php?threads/c.36/&q=$Y" "/threads/$(rep e 7000).37/"; do
+# A scraper's broken link, as live boards see them: the rest of the post's HTML.
+Z='/attachments/38/%22data-type=%22image%22style=%22%22%3E%3Cimg%20src=%22https://forum.example/attachments/38/%22width=%221095%22%20height=%221920%22%20/%3E'
+for p in "$Z" '/threads/a%20b.31/' "/threads/c.32$X" "/threads/c.33$Y" '/threads/c%0ab.34/' "/threads/c.35/?q=$X" "/index.php?threads/c.36/&q=$Y" "/threads/$(rep e 7000).37/"; do
   i=$((i + 1)); : > "$W/asked"; c=$(req $V.$i "$p")
   is "the challenge for ${p:0:40}" "${c%% *}:$(grep -c "$CH" "$W/body")" "429:1"
   is "  and Anubis is asked for one fixed page" "$(grep -aE '^[A-Z]+ ' "$W/asked" | tr -d '\r' | sort | uniq -c | xargs):$(grep -aciE 'smuggled|192\.0\.2\.9' "$W/asked")" \
     "1 GET /.within.website/x/cmd/anubis/api/check HTTP/1.1 1 GET /index.php HTTP/1.1:0"
 done
+
+# 8d. 1.7.43: what XenForo answers a discouraged address is never stored, and
+# neither is a ban or flood notice.
+page() { grep -c '<html>page' "$W/body" || true; }
+printf '%s.201 blank\n%s.202 bounce\n' "$V" "$V" > "$W/discouraged"
+warm /threads/k.1/; expire /threads/k.1/; n=$(renders /threads/k.1/)
+req $V.201 /threads/k.1/ > /dev/null; sleep 0.5
+is "a discouraged visitor's empty page does not replace the stored one" "$(req $V.203 /threads/k.1/) $(page) $(( $(renders /threads/k.1/) - n ))" "200 STALE 1 1"
+warm /threads/k.2/; expire /threads/k.2/; n=$(renders /threads/k.2/)
+req $V.202 /threads/k.2/ > /dev/null; sleep 0.5
+is "nor does the redirect" "$(req $V.203 /threads/k.2/) $(page) $(( $(renders /threads/k.2/) - n ))" "200 STALE 1 1"
+for i in 1 2 3; do c=$(req $V.201 /threads/k.3/ -H 'Cookie: uss_pass-auth=good'); done
+is "nor is the first copy of a page the empty one" "$c $(req $V.203 /threads/k.3/ | cut -d' ' -f1)" "200 MISS 429"
+is "and everyone else's pages are stored as before" "$(warm /threads/k.3/; req $V.203 /threads/k.3/) $(page)" "200 HIT 1"
+warm /threads/k.4/; expire /threads/k.4/; echo /threads/k.4/ > "$W/flood"
+req $V.203 /threads/k.4/ > /dev/null; sleep 0.5
+is "a flood notice (429) is not stored" "$(req $V.204 /threads/k.4/) $(page)" "200 STALE 1"
+: > "$W/flood"
+# The same page through a front proxy, whose origin adds headers of its own.
+TO=$((PORT + 1))
+for i in blank:1 bounce:2; do
+  warm "/threads/p.${i#*:}/"
+  is "front proxy: a page is stored" "$(req $V.205 "/threads/p.${i#*:}/") $(page)" "200 HIT 1"
+  expire "/threads/p.${i#*:}/"; req "$V.20${i#*:}" "/threads/p.${i#*:}/" > /dev/null; sleep 0.5
+  c=$(req $V.205 "/threads/p.${i#*:}/"); is "front proxy: the ${i%:*} answer does not replace it" "${c%% *} $(page)" "200 1"
+done
+warm /old/; is "front proxy: the origin's own redirect is still stored" "$(req $V.205 /old/)" "301 HIT"
+TO=$PORT; : > "$W/discouraged"
+# Chevereto and Flarum: a page that now answers 403 or 429 to one visitor.
+for H in chev.example flarum.example; do
+  for i in forbidden:403 flood:429; do
+    p=/image/${i#*:}.x; warm "$p"
+    is "$H: a page is stored" "$(req $V.206 "$p" | cut -d' ' -f1,2) $(page)" "200 HIT 1"
+    expire "$p"; echo "$p" > "$W/${i%:*}"
+    req $V.207 "$p" -H 'Cookie: uss_pass-auth=good' > /dev/null; sleep 0.5; : > "$W/${i%:*}"
+    c=$(req $V.206 "$p"); is "$H: a ${i#*:} for one visitor does not replace it" "${c%% *} $(page)" "200 1"
+  done
+done
+
+# 8e. 1.7.43: WordPress.  Its exempt addresses need no challenge but have a
+# limit; WooCommerce's login pages are counted; post embeds can be framed.
+H=wp.example
+for p in '/?s=w1' '/?s=w1&wc-api=' '/?wc-api=&s=w1' '/robots.txt?robots=&s=w2' '/favicon.ico?s=w2'; do
+  shut "WordPress: $p is challenged" $V.210 "$p"
+done
+for p in /robots.txt /favicon.ico /feed/ '/?feed=rss2' /wp-sitemap.xml /hello/embed/ '/?wc-api=WC_Gateway' '/?order=1&wc-api=wc_gateway' /wc-api/wc_gateway/ '/.well-known/webfinger?resource=acct:a@b.example' '/wp-json/wp/v2/posts'; do
+  is "WordPress: $p is not" "$(req $V.211 "$p" | cut -d' ' -f1)" 200
+done
+is "WordPress: a payment callback (POST) is not" "$(req $V.211 '/?wc-api=WC_Gateway' -X POST -d a=1 | cut -d' ' -f1)" 200
+# 900 searches from one address, over a few connections
+flood() { # ADDR PATH-PREFIX SUFFIX -> how many answered 200
+  local i; for (( i = 0; i < 900; i++ )); do printf 'url = "http://127.0.0.1:%s%s%s%s"\noutput = "/dev/null"\n' "$PORT" "$2" "$i" "$3"; done > "$W/urls"
+  curl -s --noproxy '*' --max-time 60 -H "Host: $H" -H "X-Test-Addr: $1" -w '%{http_code}\n' -K "$W/urls" | grep -c '^200$' || true
+}
+n=$(flood $V.212 '/?s=q' '&wc-api=x')
+if (( n >= 600 && n < 800 )); then ok "WordPress: searches with wc-api= meet a limit ($n of 900 passed)"; else bad "WordPress: wc-api limit" "$n of 900 passed"; fi
+n=$(flood $V.213 '/.well-known/?s=q' '')
+if (( n >= 600 && n < 800 )); then ok "WordPress: and so do searches below /.well-known/ ($n of 900 passed)"; else bad "WordPress: well-known limit" "$n of 900 passed"; fi
+is "WordPress: that limit is per address" "$(req $V.214 '/?wc-api=x' | cut -d' ' -f1)" 200
+i=220
+for p in /wp-login.php /my-account/ /my-account '/my-account/edit-account/' /checkout/ /checkout/order-pay/7/ /shop/my-account/; do
+  i=$((i + 1)); limited "WordPress: the login limit counts $p" "$V.$i" "$p"
+done
+i=230
+for p in '/?wc-ajax=checkout' '/?wc-api=WC_Gateway' '/checkout/order-received/7/?key=a' /shop/ /my-accounts/ /wp-comments-post.php \
+         '/wp-json/wc/store/v1/checkout?_locale=site'; do
+  i=$((i + 1)); n=0
+  for (( j = 0; j < 16; j++ )); do c=$(req "$V.$i" "$p" -X POST -d a=1); [[ $c != 429* ]] || n=$((n + 1)); done
+  is "WordPress: and not $p" "$n" 0
+done
+n=0; for (( j = 0; j < 16; j++ )); do c=$(req $V.240 /checkout/ -H 'Cookie: uss_pass-auth=good'); [[ $c != 429* ]] || n=$((n + 1)); done
+is "WordPress: nor opening the checkout page" "$n" 0
+xfo() { req "$@" -D "$W/head" > /dev/null; tr -d '\r' < "$W/head" | sed -n 's/^x-frame-options: //Ip' | paste -sd, -; }
+for p in /hello/embed/ '/?p=5&embed=true'; do
+  is "WordPress: $p can be framed" "$(xfo 127.0.0.1 "$p")" ""
+  warm "$p"; is "WordPress: and from the cache ($(req $V.241 "$p"))" "$(xfo $V.241 "$p")" ""
+done
+for p in /hello/ /shop/embed/ /wp-login.php; do is "WordPress: $p keeps SAMEORIGIN" "$(xfo 127.0.0.1 "$p")" SAMEORIGIN; done
+H=forum.example
 
 # 9. PHP down: the old copy, no error.
 warm /threads/g.1/; expire /threads/g.1/

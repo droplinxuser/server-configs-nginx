@@ -1,3 +1,22 @@
+### Local fork changes (January 1, 2027, 1.7.43)
+
+* **An empty page can no longer replace a stored XenForo page.**  XenForo gives
+  an address on its "discouraged IPs" list an empty page or a redirect now and
+  then.  When such a visitor renewed a guest page, every guest got that answer
+  for up to five minutes, behind the Anubis gate and a front proxy too.  Answers
+  that XenForo did not finish are not stored now.
+* **A ban or "too many requests" answer (403, 429) is not stored** on Chevereto
+  and Flarum; XenForo's rule now covers 429 as well.
+* **WordPress behind Anubis: `wc-api=`, a robots.txt or a `/.well-known/` address
+  added to a search no longer skips the challenge without limit.**  Feeds, embeds,
+  payment callbacks and `/.well-known/` lookups work as before, up to 10 a second
+  per address after a burst of 600.
+* **The login limit counts WooCommerce's `/my-account/` and `/checkout/` forms.**
+  Orders placed through AJAX or the Store API are not counted.  A shop still needs
+  a login limiter inside WordPress, which accepts a login on any address.
+* **Links to a WordPress post show their preview card on other sites again**: the
+  post's embed page is sent without `X-Frame-Options`, every other page keeps it.
+
 ### Local fork changes (January 1, 2027, 1.7.42)
 
 * **The address of a page no longer reaches Anubis when it shows the

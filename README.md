@@ -65,9 +65,12 @@ Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 - 403/404 limiter (`h5bp/errors/limit_req_errors.conf`, in every
   `h5bp/basic*.conf`): 403s and 404s nginx itself produces, 20 a minute after
   a burst of 10, separate buckets. PHP's own error pages don't count.
-- Credential limiter: login, registration, password reset, XenForo
-  `POST /search/search` and `POST /misc/contact`, 20 a minute after a burst
-  of 10.
+- Credential limiter: login, registration, password reset, WooCommerce's
+  `/my-account/` and `/checkout/` forms, XenForo `POST /search/search` and
+  `POST /misc/contact`, 20 a minute after a burst of 10.  WooCommerce accepts
+  a login on any address, which nginx cannot see: a shop also needs a login
+  limiter inside WordPress.  Add a renamed or translated account page to
+  `$req_login_key_raw` in `http.d/limit_req.conf`.
 - Health-endpoint limiter (`limit_req_health`, `h5bp/setup-health`):
   `/setup-health.php`, 60 a minute after a burst of 30.
 - GET-search limiter (`limit_req_search` in `h5bp/php_xf_handler.conf`):
@@ -90,6 +93,9 @@ Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
   `$guest_cookie_unlisted` in `http.d/fastcgi_cache.conf` lets through only
   analytics/consent, CDN/bot and the apps' own page-neutral guest cookies.
   Any other cookie means PHP renders the page and it is never stored.
+- An answer meant for one visitor is never stored: 403 and 429 (XenForo,
+  Chevereto, Flarum), and the empty page or redirect XenForo gives a
+  discouraged address (`$xf_upstream_unfinished`).
 
 **Anubis challenge** (optional, off by default: `setup.sh --nginx anubis=on`
 or `--optimize anubis=on`)
@@ -109,8 +115,10 @@ or `--optimize anubis=on`)
   refreshed daily), credential POSTs (login, register, search, contact;
   `limit_req_login` still applies), and each app's resources (XenForo
   attachments, XFMG full media, RSS, oEmbed, embeds, the service worker,
-  payment callbacks; WordPress feeds, sitemaps, embeds, `wc-api`; Chevereto
-  oEmbed); robots.txt, favicon.ico and `/.well-known/` on every site.
+  payment callbacks; WordPress feeds, sitemaps, embeds, `wc-api` with a value,
+  10 a second per address after a burst of 600; Chevereto oEmbed); robots.txt,
+  favicon.ico (on WordPress without a query only) and `/.well-known/` on every
+  site.
 - An expired guest-cache entry is served as is (STALE) to a visitor without
   a pass cookie instead of the challenge.  On XenForo (1.7.33) that visit
   also renews it, with one background request: at most one per page every 10
