@@ -19,11 +19,11 @@
 #     a 40-hex commit SHA or a v* tag.
 #  4. Centrifugo (ubuntu-setup-script --centrifugo): every upstream, map/geo
 #     variable and limit_req zone in the http context is defined once (a
-#     duplicate fails nginx -t); upstream xf_centrifugo is loopback 8000 and
+#     duplicate fails nginx -t); upstreams xf_centrifugo and xf_centrifugo_b are loopback 8000/8002 and
 #     only h5bp/location/xf_centrifugo.conf proxies to it, from the exact
 #     locations /connection/websocket (GET) and /connection/http_stream
 #     (POST), with no URI and no proxy_set_header of its own; no other /connection location and nothing proxies to
-#     loopback 8000/8001 (Centrifugo's API is never public);
+#     loopback 8000-8003 (Centrifugo's API is never public);
 #     h5bp/proxy_ws_lean.conf matches h5bp/proxy_ws.conf except its 8k
 #     tunnel buffer; h5bp/location/xf_uss_token.conf is not included by
 #     default.
@@ -146,12 +146,15 @@ c=http.d/xf_centrifugo.conf
 if [[ ! -f $c ]]; then
   bad "$c is missing (h5bp/location/xf_centrifugo.conf proxies to upstream xf_centrifugo)"
 else
-  up=$(sed -e 's/#.*//' "$c" | sed -nE '/^[[:space:]]*upstream[[:space:]]+xf_centrifugo[[:space:]]*\{/,/\}/p')
-  [[ -n $up ]] || bad "$c: no 'upstream xf_centrifugo'"
-  if [[ $(grep -cE '^[[:space:]]*server[[:space:]]' <<<"$up") != 1 ]] \
-    || ! grep -qE '^[[:space:]]*server[[:space:]]+127\.0\.0\.1:8000;[[:space:]]*$' <<<"$up"; then
-    bad "$c: upstream xf_centrifugo must have the one server 127.0.0.1:8000 (Centrifugo listens on loopback only)"
-  fi
+  # Two loopback slots, each the other's backup, nothing else (1.7.44).
+  cf_servers() { # upstream-name -> its server lines, joined with |
+    sed -e 's/#.*//' "$c" | sed -nE "/^[[:space:]]*upstream[[:space:]]+$1[[:space:]]*\{/,/\}/p" \
+      | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | grep '^server ' | paste -sd'|' - || true
+  }
+  [[ $(cf_servers xf_centrifugo) == 'server 127.0.0.1:8000 max_fails=0;|server 127.0.0.1:8002 max_fails=0 backup;' ]] \
+    || bad "$c: upstream xf_centrifugo must be 127.0.0.1:8000 with 127.0.0.1:8002 as backup, both max_fails=0 (Centrifugo listens on loopback only)"
+  [[ $(cf_servers xf_centrifugo_b) == 'server 127.0.0.1:8002 max_fails=0;|server 127.0.0.1:8000 max_fails=0 backup;' ]] \
+    || bad "$c: upstream xf_centrifugo_b must be 127.0.0.1:8002 with 127.0.0.1:8000 as backup, both max_fails=0"
 fi
 l=h5bp/location/xf_centrifugo.conf
 if [[ ! -f $l ]]; then
@@ -176,6 +179,16 @@ else
   fi
   grep -qE '^[[:space:]]*include[[:space:]]+h5bp/proxy_ws_lean\.conf;' <<<"$body" \
     || bad "$l: must include h5bp/proxy_ws_lean.conf"
+  # The slot choice, the same in both locations and never through the open
+  # file cache (a switch would be seen up to 30 s late; 1.7.44).
+  # shellcheck disable=SC2016 # nginx variables
+  for cf_line in 'open_file_cache off;' 'set $xf_centrifugo_slot xf_centrifugo;' \
+    'if (-e /usr/local/lib/setup-centrifugo/active-b) { set $xf_centrifugo_slot xf_centrifugo_b; }' \
+    'proxy_pass http://$xf_centrifugo_slot;'; do
+    for cf_loc in "$ws" "$st"; do
+      grep -qxF -- "    $cf_line" <<<"$cf_loc" || bad "$l: a location lacks '$cf_line' (setup.sh switches Centrifugo's slot with it)"
+    done
+  done
 fi
 for f in "${files[@]}"; do
   [[ $f == *.conf || $f == *_conf ]] || continue
@@ -189,19 +202,19 @@ for f in "${files[@]}"; do
   fi
   # Only these two locations may reach Centrifugo, without a URI part
   # (proxy_pass http://xf_centrifugo/api would publish the API).
-  if grep -qE 'proxy_pass[[:space:]]+https?://xf_centrifugo' <<<"$body"; then
-    if [[ $f != "$l" ]] || grep -nE 'proxy_pass[[:space:]]+https?://xf_centrifugo' <<<"$body" \
-      | grep -vE ':[[:space:]]*proxy_pass[[:space:]]+http://xf_centrifugo;[[:space:]]*$'; then
+  if grep -qE 'proxy_pass[[:space:]]+https?://\$?xf_centrifugo' <<<"$body"; then
+    if [[ $f != "$l" ]] || grep -nE 'proxy_pass[[:space:]]+https?://\$?xf_centrifugo' <<<"$body" \
+      | grep -vE ':[[:space:]]*proxy_pass[[:space:]]+http://\$xf_centrifugo_slot;[[:space:]]*$'; then
       bad "$f: proxy_pass to xf_centrifugo outside $l, or with a URI"
     fi
   fi
   # Nothing else names Centrifugo's loopback ports: a direct proxy_pass would
-  # bypass the exact location, and 8001 is its internal API.
-  hits=$(grep -nE '(proxy_pass[[:space:]]+https?://|^[[:space:]]*server[[:space:]]+)(127\.0\.0\.1|localhost|\[::1\]):800[01]([^0-9]|$)' <<<"$body" || true)
+  # bypass the exact location, and 8001 and 8003 are its internal API.
+  hits=$(grep -nE '(proxy_pass[[:space:]]+https?://|^[[:space:]]*server[[:space:]]+)(127\.0\.0\.1|localhost|\[::1\]):800[0-3]([^0-9]|$)' <<<"$body" || true)
   if [[ $f == "$c" ]]; then
-    hits=$(grep -vE '^[0-9]+:[[:space:]]*server[[:space:]]+127\.0\.0\.1:8000;[[:space:]]*$' <<<"$hits" || true)
+    hits=$(grep -vE '^[0-9]+:[[:space:]]*server[[:space:]]+127\.0\.0\.1:800[02] max_fails=0( backup)?;[[:space:]]*$' <<<"$hits" || true)
   fi
-  [[ -z $hits ]] || bad "$f: names loopback 8000/8001 (Centrifugo; only upstream xf_centrifugo in $c may): ${hits}"
+  [[ -z $hits ]] || bad "$f: names loopback 8000-8003 (Centrifugo; only the two upstreams in $c may): ${hits}"
   if grep -nE '^[[:space:]]*include[[:space:]]+h5bp/location/xf_uss_token\.conf' <<<"$body"; then
     bad "$f: includes h5bp/location/xf_uss_token.conf (opt-in: its key is the default xf_session cookie)"
   fi

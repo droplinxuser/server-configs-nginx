@@ -1,3 +1,13 @@
+### Local fork changes (January 2, 2027, 1.7.44)
+
+* **Centrifugo can be updated without closing the open websockets.**  setup.sh
+  1.22.104+ starts the new version on a second port (8002) and sends new
+  connections there; `h5bp/location/xf_centrifugo.conf` looks up which one is
+  active for every new connection, so no reload is needed.  Without the second
+  process everything goes to port 8000, as before.
+* **A Centrifugo that was restarted serves again at once.**  nginx used to keep it
+  out for 10 seconds after a refused connection.
+
 ### Local fork changes (January 1, 2027, 1.7.43)
 
 * **An empty page can no longer replace a stored XenForo page.**  XenForo gives
