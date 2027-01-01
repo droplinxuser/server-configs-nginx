@@ -1,3 +1,12 @@
+### Local fork changes (January 1, 2027, 1.7.42)
+
+* **The address of a page no longer reaches Anubis when it shows the
+  challenge.**  XenForo's `try_files` puts the decoded path into the query, and
+  nginx forwarded it to Anubis unchanged.  An address with `%20` was answered
+  with an error instead of the challenge, and one with `%0D%0A` could add
+  headers, or a second request, to the one Anubis received.  Anubis is now asked
+  for one fixed address; the browser returns to the page as before.
+
 ### Local fork changes (January 1, 2027, 1.7.41)
 
 Four faults that one visitor could use against the others.

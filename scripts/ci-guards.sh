@@ -477,6 +477,13 @@ for want in 'X-Original-Uri' 'X-Forwarded-Uri'; do
 done
 [[ $(grep -cE 'uss_pass-auth6?=\(\?<anubis_pass_value6?>\[A-Za-z0-9\._-\]\+\)' h5bp/anubis/available/http.conf) -eq 2 ]] \
   || bad 'h5bp/anubis/available/http.conf: a pass cookie may hold only the characters of a signed token'
+# 1.7.42: a named location gets the decoded path in the query (try_files), and
+# nginx forwards it as it is; one that asks Anubis sends a fixed address.
+while read -r l; do
+  b=$(sed -n "/^location @${l} {/,/^}/p" h5bp/anubis/locations.conf h5bp/anubis/available/*.conf)
+  grep -q '^    include h5bp/anubis/proxy.conf;' <<<"$b" || continue
+  grep -qxF '    rewrite ^ /index.php? break;' <<<"$b" || bad "h5bp/anubis: @${l} must send Anubis a fixed address"
+done < <(grep -ohE '^location @[a-z_]+' h5bp/anubis/locations.conf h5bp/anubis/available/*.conf | sed 's/.*@//' | sort -u)
 # 1.7.40: WordPress's routes exempt nothing on another app, and a request for
 # a XenForo page skips the challenge only as a POST.
 for a in xf php; do

@@ -104,17 +104,19 @@ while (1) {
 PERL
 # ---- Anubis: the pass "good" is valid, everything else gets the challenge ----
 # Like the real one it answers 400 to a control character in a header and 500
-# to an X-Original-Uri or X-Forwarded-Uri with a dot segment.
+# to an X-Original-Uri or X-Forwarded-Uri with a dot segment.  A request line that
+# is not three words is a 400 as well.  What arrives is kept in $W/asked.
 cat > "$W/anubis.pl" <<'PERL'
 use strict; use IO::Socket::UNIX; $SIG{CHLD} = 'IGNORE';
 my $w = shift; my $s = IO::Socket::UNIX->new(Local => "$w/run/anubis/anubis.sock", Listen => 128) or die $!;
 while (1) {
   my $c = $s->accept or next; my $pid = fork; next if $pid; close $s;
   my $q = ''; while ($q !~ /\r\n\r\n/) { sysread($c, $q, 4096, length $q) or last }
+  open my $l, '>>', "$w/asked"; syswrite $l, $q; close $l;
   my ($st, $b) = $q =~ m{^GET \S*/api/check} ? ($q =~ /uss_pass-auth6?=good\b/ ? ('200 OK', '') : ('401 Unauthorized', ''))
                                             : ('429 Too Many Requests', '<html id="anubis_challenge"></html>');
   ($st, $b) = ('500 Internal Server Error', '') if $q =~ m{^X-(?:Original|Forwarded)-Uri:[^\r]*/\.\.}mi;
-  ($st, $b) = ('400 Bad Request', '') if $q =~ /[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+  ($st, $b) = ('400 Bad Request', '') if $q =~ /[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]/ or $q !~ m{^\S+ \S+ HTTP/1\.1\r\n};
   syswrite $c, "HTTP/1.1 $st\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: " . length($b) . "\r\nConnection: close\r\n\r\n$b"; exit;
 }
 PERL
@@ -297,6 +299,17 @@ n=0; for (( i = 0; i < 16; i++ )); do c=$(req $V.170 /threads/i.1/add-reply -X P
 is "and not a reply" "$n" 0
 n=0; for (( i = 0; i < 16; i++ )); do c=$(req $V.171 '/admin.php?search/search' -X POST -d a=1 -H 'Cookie: uss_pass-auth=good'); [[ $c != 429* ]] || n=$((n + 1)); done
 is "nor a search in the admin panel" "$n" 0
+
+# 8c. 1.7.42: nothing of the visitor's address reaches Anubis, decoded or not.
+X='%20HTTP/1.1%0d%0aX-Real-IP:%20192.0.2.9%0d%0aX-Smuggled:%20'
+Y='%20HTTP/1.1%0d%0aHost:%20h%0d%0a%0d%0aGET%20/smuggled%20HTTP/1.1%0d%0aX:%20'
+i=180
+for p in '/threads/a%20b.31/' "/threads/c.32$X" "/threads/c.33$Y" '/threads/c%0ab.34/' "/threads/c.35/?q=$X" "/index.php?threads/c.36/&q=$Y" "/threads/$(rep e 7000).37/"; do
+  i=$((i + 1)); : > "$W/asked"; c=$(req $V.$i "$p")
+  is "the challenge for ${p:0:40}" "${c%% *}:$(grep -c "$CH" "$W/body")" "429:1"
+  is "  and Anubis is asked for one fixed page" "$(grep -aE '^[A-Z]+ ' "$W/asked" | tr -d '\r' | sort | uniq -c | xargs):$(grep -aciE 'smuggled|192\.0\.2\.9' "$W/asked")" \
+    "1 GET /.within.website/x/cmd/anubis/api/check HTTP/1.1 1 GET /index.php HTTP/1.1:0"
+done
 
 # 9. PHP down: the old copy, no error.
 warm /threads/g.1/; expire /threads/g.1/
