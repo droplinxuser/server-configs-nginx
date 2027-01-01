@@ -12,14 +12,13 @@
 #
 #   NGINX_BIN   the nginx to run (required)
 #   TREE        the tree to test (default: this checkout)
-#   PORT        loopback port (default: a random one)
+#   PORT        first loopback port (default: JOBS free ones in a row)
 #   LIMIT_MS    slowest answer allowed (default 25; measured three times)
 #   SIZE        bytes of each value (default 8000)
 #   JOBS        private nginx copies side by side (default: half the CPUs, 1 to 6)
 set -Eeuo pipefail
 TREE=${TREE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 NGINX_BIN=${NGINX_BIN:?NGINX_BIN must name an nginx binary}
-PORT=${PORT:-$(( 20000 + RANDOM % 20000 ))}
 W=$(mktemp -d /tmp/regex-time.XXXXXX)
 cleanup() {
   local p
@@ -30,6 +29,8 @@ trap 'cleanup || true' EXIT
 cat > "$W/run.pl" <<'PERL'
 use strict; use IO::Socket::INET; use Time::HiRes 'time';
 my ($tree, $w, $port, $bin, $limit, $size, $job, $jobs) = @ARGV;
+# Without this a copy that did not start looked like a slow pattern without a name.
+$SIG{__DIE__} = sub { print "::error title=pattern timing test stopped::$_[0]" if $ENV{CI} };
 my (@pat, @src);
 for my $f ("$tree/nginx.conf", glob("$tree/http.d/*.conf"), "$tree/h5bp/anubis/available/http.conf", glob("$tree/h5bp/web_performance/*.conf")) {
   open my $h, '<', $f or die "$f: $!"; my $in = 0;
@@ -80,6 +81,13 @@ exit(%slow || %lim ? 1 : 0);
 PERL
 CPUS=$(nproc 2>/dev/null || echo 2)
 JOBS=${JOBS:-$(( CPUS > 12 ? 6 : (CPUS + 1) / 2 ))}
+# Free ports: a random one was sometimes another connection's (1.7.44).
+free_ports() {
+  perl -MSocket -e 'my $n = shift; TRY: for (1 .. 200) { my $p = 10000 + int rand 20000; my @s;
+    for my $i (0 .. $n - 1) { socket(my $s, PF_INET, SOCK_STREAM, 0); bind($s, pack_sockaddr_in($p + $i, INADDR_LOOPBACK)) or next TRY; push @s, $s }
+    print $p; exit 0 } exit 1' "$JOBS"
+}
+PORT=${PORT:-$(free_ports)}
 pids=() rc=0
 for (( j = 0; j < JOBS; j++ )); do
   mkdir "$W/$j"
