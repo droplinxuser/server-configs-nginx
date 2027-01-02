@@ -164,8 +164,9 @@ or `--optimize anubis=on`)
 - `upstream xf_centrifugo` (loopback 8000) and `xf_centrifugo_b` (8002, used
   while setup.sh's `active-b` file exists) in `http.d/xf_centrifugo.conf`
   and `h5bp/location/xf_centrifugo.conf` (`/connection/websocket`, GET only,
-  and `/connection/http_stream`, POST only), proxied with `h5bp/proxy_ws_lean.conf`
-  (8k tunnel buffers). The HTTP API is never proxied.
+  and `/connection/http_stream`, POST only), proxied with
+  `h5bp/proxy_ws_centrifugo.conf` (8k tunnel buffers, only the headers
+  Centrifugo reads; no cookies). The HTTP API is never proxied.
 
 **Templates and deploy**
 - `conf.d/templates/`: `example.com.conf` plus `sample_*.conf` for XenForo,

@@ -1,3 +1,10 @@
+### Local fork changes (January 2, 2027, 1.7.45)
+
+* **New Centrifugo connections cost no more than before 1.7.44.**  Looking up the
+  active process added about 3 µs to each.  The lookup is cheaper now, and nginx
+  forwards only the headers Centrifugo reads (new `h5bp/proxy_ws_centrifugo.conf`).
+* **The board's cookies no longer reach Centrifugo**, which never used them.
+
 ### Local fork changes (January 2, 2027, 1.7.44)
 
 * **Centrifugo can be updated without closing the open websockets.**  setup.sh

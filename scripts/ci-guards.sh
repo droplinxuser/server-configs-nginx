@@ -175,16 +175,14 @@ else
     bad "$l: needs the exact 'location = /connection/http_stream', POST only, client_max_body_size 16k"
   fi
   if grep -nE '(^|[;{[:space:]])(proxy_set_header|more_set_input_headers)[[:space:]]' <<<"$body"; then
-    bad "$l: proxy_set_header in the location (h5bp/proxy_ws_lean.conf sets the headers; a duplicate Host breaks the handshake)"
+    bad "$l: proxy_set_header in the location (h5bp/proxy_ws_centrifugo.conf sets the headers; one here would drop them all)"
   fi
-  grep -qE '^[[:space:]]*include[[:space:]]+h5bp/proxy_ws_lean\.conf;' <<<"$body" \
-    || bad "$l: must include h5bp/proxy_ws_lean.conf"
+  grep -qE '^[[:space:]]*include[[:space:]]+h5bp/proxy_ws_centrifugo\.conf;' <<<"$body" \
+    || bad "$l: must include h5bp/proxy_ws_centrifugo.conf"
   # The slot choice, the same in both locations and never through the open
   # file cache (a switch would be seen up to 30 s late; 1.7.44).
-  # shellcheck disable=SC2016 # nginx variables
-  for cf_line in 'open_file_cache off;' 'set $xf_centrifugo_slot xf_centrifugo;' \
-    'if (-e /usr/local/lib/setup-centrifugo/active-b) { set $xf_centrifugo_slot xf_centrifugo_b; }' \
-    'proxy_pass http://$xf_centrifugo_slot;'; do
+  for cf_line in 'open_file_cache off;' 'proxy_pass http://xf_centrifugo;' \
+    'if (-e /usr/local/lib/setup-centrifugo/active-b) { proxy_pass http://xf_centrifugo_b; }'; do
     for cf_loc in "$ws" "$st"; do
       grep -qxF -- "    $cf_line" <<<"$cf_loc" || bad "$l: a location lacks '$cf_line' (setup.sh switches Centrifugo's slot with it)"
     done
@@ -204,7 +202,7 @@ for f in "${files[@]}"; do
   # (proxy_pass http://xf_centrifugo/api would publish the API).
   if grep -qE 'proxy_pass[[:space:]]+https?://\$?xf_centrifugo' <<<"$body"; then
     if [[ $f != "$l" ]] || grep -nE 'proxy_pass[[:space:]]+https?://\$?xf_centrifugo' <<<"$body" \
-      | grep -vE ':[[:space:]]*proxy_pass[[:space:]]+http://\$xf_centrifugo_slot;[[:space:]]*$'; then
+      | grep -vE ':[[:space:]]*(if \(-e [a-z/-]+\) \{ )?proxy_pass[[:space:]]+http://xf_centrifugo(_b; \}|;)[[:space:]]*$'; then
       bad "$f: proxy_pass to xf_centrifugo outside $l, or with a URI"
     fi
   fi
@@ -234,6 +232,20 @@ else
   if grep -nE '^[[:space:]]*proxy_(buffers|busy_buffers_size)[[:space:]]' "$wl"; then
     bad "$wl: proxy_buffers/proxy_busy_buffers_size (unused with buffering off)"
   fi
+fi
+
+# Centrifugo's own include: the lean one with fewer headers (1.7.45).
+wc=h5bp/proxy_ws_centrifugo.conf
+if [[ ! -f $wc ]]; then
+  bad "$wc is missing"
+else
+  ws_plain() { sed -e 's/#.*//' -e 's/[[:space:]][[:space:]]*/ /g' -e 's/^ //' -e 's/ $//' "$1" | grep -vE '^$|^proxy_set_header '; }
+  diff <(ws_plain "$wl") <(ws_plain "$wc") || bad "$wc: directives other than the headers differ from $wl"
+  # shellcheck disable=SC2016 # nginx variables
+  for cf_line in 'Host $php_http_host;' 'X-Real-IP $remote_addr;' 'Upgrade $http_upgrade;' 'Connection $connection_upgrade;' \
+    'Cookie "";' 'X-Forwarded-For "";' 'CF-Connecting-IP "";' 'True-Client-IP "";' 'Client-IP "";' 'X-Cluster-Client-IP "";'; do
+    sed -e 's/[[:space:]][[:space:]]*/ /g' "$wc" | grep -qxF -- "proxy_set_header $cf_line" || bad "$wc: lacks proxy_set_header $cf_line"
+  done
 fi
 
 # 5. Guest caches: HEAD shares the GET entry only when it is rendered as GET.
@@ -539,7 +551,8 @@ for f in "${files[@]}"; do
   grep -q '^proxy_set_header X-Real-IP ' <<<"$body" || continue
   for d in 'proxy_set_header CF-Connecting-IP $php_cf_connecting_ip;' 'proxy_set_header True-Client-IP "";' \
            'proxy_set_header Client-IP "";' 'proxy_set_header X-Cluster-Client-IP "";'; do
-    grep -qxF -- "$d" <<<"$body" || bad "$f: sets X-Real-IP but not '$d' (client-address headers)"
+    grep -qxF -- "$d" <<<"$body" || [[ $d == *CF-Connecting-IP* && $'\n'$body$'\n' == *$'\nproxy_set_header CF-Connecting-IP "";\n'* ]] \
+      || bad "$f: sets X-Real-IP but not '$d' (client-address headers; \"\" will do for CF-Connecting-IP)"
   done
 done
 
