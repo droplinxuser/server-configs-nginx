@@ -736,5 +736,17 @@ grep -qx 'add_header X-Frame-Options $wp_frame_options always;' h5bp/basic_heade
 sed -n '/^map \$upstream_http_x_wp_embed \$wp_frame_options {/,/^}/p' http.d/wordpress_embed.conf | grep -qx '    default $x_frame_options;' \
   || bad 'http.d/wordpress_embed.conf: $wp_frame_options must default to $x_frame_options'
 
+# Filename revving (commented out by default): $1 is the decoded path, so the
+# pattern takes the usual asset names and no white space, control character
+# or "?" (see the file).
+fb=h5bp/location/web_performance_filename-based_cache_busting.conf
+perl -e '
+  my ($re) = <STDIN> =~ /^location ~\* (\S+) {$/ or exit 1;
+  my %ok = ("/a.1.css" => "/a.css", "/d/a.min.99.js" => "/d/a.min.js", "/a b/x.1.css" => "",
+    "/\xc3\xa9.v2.PNG" => "/\xc3\xa9.PNG", "/.1.css" => "/.css", "/a.css" => "", "/a.1.txt" => "",
+    "/a\nb.1.css" => "", "/a.1.css\n" => "", "/a\rb.1.css" => "", "/a\tb.1.css" => "", "/a\x7fb.1.css" => "", "/a?b.1.css" => "");
+  for (keys %ok) { exit 1 if ($_ =~ /$re/i ? "$1.$2" : "") ne $ok{$_} }
+' < <(grep '^location ' "$fb") || bad "$fb: the pattern must match asset names only, without white space, control characters or '?'"
+
 if [[ $fail != 0 ]]; then exit 1; fi
 echo "guards OK"

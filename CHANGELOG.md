@@ -1,3 +1,10 @@
+### Local fork changes (January 2, 2027, 1.7.46)
+
+* **`web_performance_filename-based_cache_busting.conf` (an optional include that
+  is off everywhere) no longer matches names with an encoded space, line break or
+  `?`.**  A line break in the address could reach a listed file type in a folder
+  next to the document root.  Normal asset names match as before.
+
 ### Local fork changes (January 2, 2027, 1.7.45)
 
 * **New Centrifugo connections cost no more than before 1.7.44.**  Looking up the
